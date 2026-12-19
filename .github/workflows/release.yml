@@ -92,7 +92,7 @@ jobs:
           $files = @(Get-ChildItem artifacts -File -Filter 'WinSteady-*' | ForEach-Object FullName) + 'artifacts/SHA256SUMS.txt'
           Compress-Archive artifacts/winget/* artifacts/winget-manifests.zip
           $files += 'artifacts/winget-manifests.zip'
-          $flags = @('--verify-tag', '--generate-notes', '--title', "WinSteady $env:VERSION")
+          $flags = @('--verify-tag', '--generate-notes', '--title', $env:GITHUB_REF_NAME)
           if ($env:VERSION.Contains('-')) { $flags += '--prerelease' }
           gh release create $env:GITHUB_REF_NAME @files @flags
           if ($LASTEXITCODE) { throw 'Release creation failed' }
