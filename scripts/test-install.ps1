@@ -29,7 +29,7 @@ if ((Test-Path $app) -or (Test-Path $data)) {throw 'Expected a clean runner'}
 
 # Each published release the upgrade can start from: version, x64 and ARM64 installer SHA-256.
 # The newest one older than the candidate is installed first.
-$baselines=@(,@('1.0.0','D424F20CB9DE1DA1DD3FD0E849A5D61F91144D92661D813F6D1D3B5DDE6B582F','DEDB740B3AD79729DE3E47418A4BB3F061CB0EA9711041CBAFB5B0D59092C25A'))
+$baselines=@(,@('1.0.0','60FC18E74F71E3E0D26FE56C2649450B8BCCE65A9A9EE48D2F0F42C292F934ED','E8D1E1A7965E58CFE86A7FB3C509A44136A46472F7291A4DE155F4678EA4C6C8'))
 if ($Upgrade) {
     # Do not mistake a same-version reinstall for an upgrade.
     $candidateVersion = [version](Get-Item -LiteralPath $Setup).VersionInfo.FileVersion
@@ -85,7 +85,7 @@ Check ($LASTEXITCODE -eq 0 -and $before.LogDays -gt 0) 'CLI reads the saved sett
 $registered=Get-ScheduledTask -TaskPath '\WinSteady\' -TaskName Maintenance
 $trigger=$registered.Triggers[0]
 Check ($registered.Triggers.Count -eq 1 -and [Xml.XmlConvert]::ToTimeSpan($trigger.Repetition.Interval) -eq [TimeSpan]::FromHours(2) -and
-       [Xml.XmlConvert]::ToTimeSpan($trigger.Repetition.Duration) -eq [TimeSpan]::FromHours(8) -and
+       [Xml.XmlConvert]::ToTimeSpan($trigger.Repetition.Duration) -eq [TimeSpan]::FromHours(22) -and
     ([datetime]$trigger.StartBoundary).TimeOfDay -eq [timespan]::Parse($before.Maintenance)) 'maintenance trigger matches saved policy'
 
 # A standard account, run through a one-off task so it gets a real logon of its own.
