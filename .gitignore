@@ -1,0 +1,14 @@
+.build/
+artifacts/
+**/bin/
+**/obj/
+.vs/
+*.user
+*.pfx
+*.key
+TestResults/
+*.log
+*.jsonl
+*.evtx
+*.dmp
+*.etl

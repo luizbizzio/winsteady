@@ -1,0 +1,199 @@
+# Words in the app's code that are never shown on screen, so scripts/extract-strings.ps1 leaves them out of en-US.json.
+AcSeconds
+Accent
+AccentText
+Action-repair-RestorePoint-write
+Action-restart-now-write
+Action-restart-pending
+Action-run-write
+Action-trim-enable-write
+AlertDot
+AllowWindowsUpdateSource
+Antivirus
+Arm64
+BadInk
+BadSurface
+BlockWindow
+BlockedEnd
+BlockedStart
+Boot
+BootCheck
+BugCheck
+ButtonEdge
+ButtonFill
+ButtonHover
+CancelCheck
+Canvas
+CapacityBytes
+CheckDisk
+CheckDiskDays
+CheckNow
+CheckUpdates
+Cleanup
+CleanupDays
+ClearHistory
+ComboBoxBackgroundDisabled
+ComboBoxBorderBrushDisabled
+ComboBoxDropDownGlyphForegroundDisabled
+ComboBoxForegroundDisabled
+ComponentCleanup
+ComponentCleanupDays
+Configuration available
+CopySystemInfo
+CountdownMinutes
+CriticalGiB
+CriticalPercent
+CriticalWarning
+Current
+Current state
+DcSeconds
+Days
+Defender
+DefenderFullScan
+DefenderFullScanDays
+DefenderScan
+DefenderScanDays
+Deferred · 
+Deferred · Recent severe or unverified hardware
+Defrag
+DefragDays
+Desired
+Device or update details omitted
+Devices
+Dirty flag clear
+Disconnected
+Disk
+Disk 
+Dismissed
+Driver
+Driver ·
+Drivers
+Encryption
+Event 
+ExportReport
+Flush command support True
+FreeBytes
+Full
+Generic check status Clear
+GiB
+GoodInk
+GoodSurface
+Hidden
+HibernateBatteryMinutes
+HibernateMinutes
+HistoryDays
+Hover
+IWSCProductList
+IdleMinutes
+Ink
+InstallUpdate
+Intel power-management
+Interactive
+Last attempted 
+Line
+Locked
+LogDays
+Logs
+Mapping
+MaxCpuPercent
+Microsoft 
+Microsoft Windows
+Minutes
+Mode
+Mode 
+Modern Standby S0
+Muted
+No current WUA
+NotApplicable
+NotDue
+NotifySuccess
+OnAccent
+OnlyOnAc
+OpenLicense
+OpenReleases
+OpenRepository
+OpenThirdParty
+OpenWelcome
+PSModulePath
+Pagefile
+Panel
+Passive
+PauseDays
+PauseWinSteady
+PendingRestart
+Percent
+PercentageUsed
+Policy
+Preview: Preflight passed
+Rail
+Reason
+ReportProblem
+RestartDays
+RestoreDismissed
+RestoreHealth
+RestoreHealthPolicy
+RestorePoint
+RestorePoints
+Retrim
+RetrimDays
+RetryLimit
+RowGroupFill
+RunAtLogon
+RunCleanup
+Save-
+ScanHealth
+ScanHealthDays
+Service
+Service Running
+Servicing
+Setting
+Sfc
+SfcDays
+Ssd
+StartMinimized
+TempDays
+Temperature
+TextControlBackgroundDisabled
+TextControlBorderBrushDisabled
+TextControlForegroundDisabled
+Timeline
+Tint
+TrayIcon
+Trend
+True
+Unexpected shutdown on
+Uptime
+UserTemp
+WarnInk
+WarnSurface
+WarningGiB
+WarningPercent
+Wear
+WeeklyDays
+WelcomeAuthorize
+WelcomeBack
+WelcomeNext
+WelcomeRecommended
+WelcomeSkip
+WinRE
+WinSteady-updater
+WinSteady.Gui.
+WindowEnd
+WindowStart
+Windows
+Windows ReTrim operation. Device receipt unverified.
+WindowsTemp
+WindowsVolume
+WinSteady-
+.Active
+.Startup
+alt or win key
+boot notification
+policy disables
+press outside
+Repairable corruption.
+WinSteadyPublisherSha256
+Microsoft-Windows-Windows Defender
+HardwareReviewed
+CloseToTray
+StartElevated

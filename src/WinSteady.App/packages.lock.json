@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0-windows10.0.26100": {
+      "winsteady.core": {
+        "type": "Project"
+      },
+      "winsteady.notifications": {
+        "type": "Project",
+        "dependencies": {
+          "WinSteady.Core": "[0.1.0-preview.1, )"
+        }
+      },
+      "winsteady.windows": {
+        "type": "Project",
+        "dependencies": {
+          "System.Management": "[10.0.16, )",
+          "WinSteady.Core": "[0.1.0-preview.1, )",
+          "WinSteady.Notifications": "[0.1.0-preview.1, )"
+        }
+      },
+      "System.Management": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "x6pnKN/1OSWUGo5PHHvu6ataKhHfUmAEZMfjrlvyF7y7bOIdOXhEXDDHOo47LfzS2QMO+sjdghMwr7hjlUTy4Q=="
+      }
+    },
+    "net10.0-windows10.0.26100/win-arm64": {
+      "System.Management": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "x6pnKN/1OSWUGo5PHHvu6ataKhHfUmAEZMfjrlvyF7y7bOIdOXhEXDDHOo47LfzS2QMO+sjdghMwr7hjlUTy4Q=="
+      }
+    },
+    "net10.0-windows10.0.26100/win-x64": {
+      "System.Management": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "x6pnKN/1OSWUGo5PHHvu6ataKhHfUmAEZMfjrlvyF7y7bOIdOXhEXDDHOo47LfzS2QMO+sjdghMwr7hjlUTy4Q=="
+      }
+    }
+  }
+}

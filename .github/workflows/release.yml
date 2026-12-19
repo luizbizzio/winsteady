@@ -1,0 +1,98 @@
+name: WinSteady release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+  actions: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+  POWERSHELL_TELEMETRY_OPTOUT: '1'
+  POWERSHELL_UPDATECHECK: 'Off'
+jobs:
+  validation:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/windows.yml
+  release:
+    needs: validation
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@d4c94342e560b34958eacfc5d055d21461ed1c5d
+        with:
+          global-json-file: global.json
+      - name: Check that the tag matches the version
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content Directory.Build.props -Raw)).SelectSingleNode('//Version').InnerText
+          if ($env:GITHUB_REF_NAME -cne "v$version") { throw "Tag $env:GITHUB_REF_NAME does not match version $version" }
+          "VERSION=$version" >> $env:GITHUB_ENV
+      - run: dotnet restore WinSteady.slnx --locked-mode
+      - run: dotnet build WinSteady.slnx -c Release --no-restore
+      - run: dotnet test tests/WinSteady.Tests -c Release --no-build
+      - name: Test the distribution feature profile
+        run: dotnet test tests/WinSteady.Tests -c Release --no-restore -p:WinSteadyValidation=Release
+      - run: ./scripts/package.ps1 -Architecture x64 -Installer -Validation Release
+      - name: Check production CLI with Windows PowerShell
+        shell: powershell
+        run: ./scripts/test-shell.ps1 -Validation Release
+      - name: Check production CLI with PowerShell 7
+        shell: pwsh
+        run: ./scripts/test-shell.ps1 -Validation Release
+      - run: ./scripts/package.ps1 -Architecture arm64 -Installer -Validation Release
+      # Signing turns on once the SignPath project exists: set the repository variable SIGNPATH_ORGANIZATION_ID and the secret SIGNPATH_API_TOKEN.
+      # Until then installers are published unsigned, as before.
+      - name: Upload the unsigned installers
+        id: unsigned
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-installers
+          path: artifacts/WinSteady-Setup-*.exe
+      - name: Sign the installers with SignPath
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: winsteady
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: artifacts/signed
+      - name: Use the signed installers and refresh the checksums
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        shell: pwsh
+        run: |
+          Get-ChildItem artifacts/signed -Filter 'WinSteady-Setup-*.exe' | Copy-Item -Destination artifacts -Force
+          foreach ($file in Get-ChildItem artifacts -File -Filter 'WinSteady-Setup-*.exe') {
+            $signature = Get-AuthenticodeSignature $file.FullName
+            if ($signature.Status -ne 'Valid') { throw "$($file.Name) is not validly signed: $($signature.Status)" }
+          }
+          Get-ChildItem artifacts -File -Filter 'WinSteady-*' | ForEach-Object { "$((Get-FileHash $_.FullName).Hash)  $($_.Name)" } | Set-Content artifacts/SHA256SUMS.txt -Encoding ASCII
+      - run: ./scripts/verify-package.ps1 -Architecture x64
+      # A release whose installer does not install is never published.
+      - shell: pwsh
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: ./scripts/test-install.ps1 -Setup artifacts/WinSteady-Setup-x64.exe -Upgrade
+      - run: ./scripts/verify-package.ps1 -Architecture arm64
+      - run: ./scripts/winget.ps1 -Version $env:VERSION
+        shell: pwsh
+      - name: Publish the GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = @(Get-ChildItem artifacts -File -Filter 'WinSteady-*' | ForEach-Object FullName) + 'artifacts/SHA256SUMS.txt'
+          Compress-Archive artifacts/winget/* artifacts/winget-manifests.zip
+          $files += 'artifacts/winget-manifests.zip'
+          $flags = @('--verify-tag', '--generate-notes', '--title', "WinSteady $env:VERSION")
+          if ($env:VERSION.Contains('-')) { $flags += '--prerelease' }
+          gh release create $env:GITHUB_REF_NAME @files @flags
+          if ($LASTEXITCODE) { throw 'Release creation failed' }

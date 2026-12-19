@@ -1,0 +1,6 @@
+WinSteady · engineering preview
+
+Use an authorized disposable test machine. Installation and removal are not live-validated.
+The package is unsigned. Verify its SHA-256 against a trusted independent reference.
+Automatic changes, cleanup and restart are disabled. The installer does not run repairs.
+Machine history is kept on uninstall. See the included safety notes.

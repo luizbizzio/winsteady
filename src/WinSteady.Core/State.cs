@@ -1,0 +1,247 @@
+namespace WinSteady.Core;
+
+public sealed class Stamp
+{
+    public DateTimeOffset? Attempt { get; set; }
+    public DateTimeOffset? Success { get; set; }
+    public DateOnly? Day { get; set; }
+    public int Failures { get; set; }
+    public DateTimeOffset? Retry { get; set; }
+    public Result? Last { get; set; }
+}
+public sealed class History
+{
+    [System.Text.Json.Serialization.JsonRequired] public int Version { get; set; } = 1;
+    [System.Text.Json.Serialization.JsonRequired] public Dictionary<string, Stamp> Jobs { get; set; } = [];
+    public Dictionary<string, string> Checkpoints { get; set; } = [];
+    public Dictionary<string, DateTimeOffset> Notices { get; set; } = [];
+    public List<Evidence> Trends { get; set; } = [];
+    public List<Result> Recent { get; set; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ImageNonRepairable { get; set; }
+    public DateTimeOffset? SfcOwed { get; set; }
+    public DateTimeOffset? LastRecovery { get; set; }
+    public DateTimeOffset? LastBattery { get; set; }
+    public int BatteryAnchor { get; set; } = 1;
+    public DateTimeOffset? LastCycle { get; set; }
+    public List<Evidence> RecoverySnapshot { get; set; } = [];
+    public int Catchups { get; set; }
+    public Dictionary<string, string> Offline { get; set; } = [];
+    public Stamp Get(Request r) => Jobs.GetValueOrDefault(Key(r)) ?? new();
+    public static string Key(Request r) => $"{r.Job}/{r.Target}";
+    public IEnumerable<Evidence> CriticalHolds(DateTimeOffset now)
+    {
+        foreach (var group in Trends.Where(e => e.Module is "Disk" or "SMART").GroupBy(e => (e.Module, e.Source, e.Target)))
+        {
+            var risk = group.Where(e => e.Health == Health.Critical).MaxBy(e => e.Observed);
+            if (risk != null && !group.Any(e => e.Health == Health.Healthy && e.Observed > risk.Observed && e.Observed <= now))
+                yield return risk;
+        }
+    }
+
+    public void ClearVisibleHistory(DateTimeOffset now)
+    {
+        Recent.Clear();
+        Trends = Trends.Where(e => e.Source.StartsWith("System/", StringComparison.Ordinal) ||
+            e.Source.StartsWith("Application/", StringComparison.Ordinal)).Union(CriticalHolds(now)).OrderBy(e => e.Observed).ToList();
+    }
+
+    public IEnumerable<Result> Outstanding() => Jobs.Values.Select(s => s.Last!)
+        .Where(r => r.Status is Outcome.Interrupted or Outcome.PendingRestart).OrderBy(r => r.Started).ThenBy(r => r.Id);
+
+    // The operator reviewed the exact operation. This is neither a retry nor proof of success.
+    public Result Acknowledge(Result pending, DateTimeOffset now, string? bootObservation = null)
+    {
+        if (pending.Status is not (Outcome.Interrupted or Outcome.PendingRestart) ||
+            pending.Ended is not { } end || end > now || Get(pending.Action).Last != pending)
+            throw new InvalidDataException("Outstanding operation changed.");
+        if (bootObservation != null && (pending.Action.Job != Job.BootCheck ||
+            bootObservation is not ("executed" or "unnecessary" or "cancelled" or "failed" or "unverified")))
+            throw new InvalidDataException("Invalid boot review.");
+        string observation = pending.Action.Job == Job.BootCheck ? $" Operator reported {bootObservation ?? "unverified"}." : "";
+        var reviewed = new Result(pending.Action, Outcome.Inconclusive, Health.Unknown,
+            $"Administrator reviewed {pending.Action.Job} ({pending.Id}).{observation} Outcome unverified. Recheck required.")
+            { Started = now, Ended = now };
+        // Do not call Record here. An acknowledgment must not satisfy SFC or alter attempt/backoff stamps.
+        Get(pending.Action).Last = reviewed;
+        if (pending.Action.Job == Job.CheckDisk) Offline.Remove(pending.Action.Target);
+        Recent.Add(reviewed);
+        Recent = Recent.TakeLast(4096).ToList();
+        return reviewed;
+    }
+    public void ConfirmBoot(DateTimeOffset boot, DateTimeOffset now)
+    {
+        if (boot > now) return;
+        foreach (var stamp in Jobs.Values)
+        {
+            if (stamp.Last is not { Status: Outcome.PendingRestart } pending || pending.Action.Job == Job.BootCheck ||
+                pending.Action.Job == Job.CheckDisk && Offline.ContainsKey(pending.Action.Target) ||
+                pending.Ended == null || pending.Ended >= boot) continue;
+            // A later full boot allows another assessment, never a success stamp.
+            stamp.Last = pending with
+            {
+                Status = Outcome.Skipped,
+                Health = Health.Unknown,
+                Reboot = false,
+                Detail = "Full boot observed. Recheck required."
+            };
+        }
+    }
+    public void Record(Result result, TimeZoneInfo zone, Settings cfg)
+    {
+        var time = result.Ended ?? throw new InvalidDataException();
+        var action = result.Action;
+        var stamp = Get(action);
+        if (action.Job is Job.ScanHealth or Job.RestoreHealth)
+        {
+            // A failed probe must not erase the last definitive DISM assessment.
+            if (stamp.Last?.Health == Health.Critical || result.Health == Health.Critical) ImageNonRepairable = true;
+            if (result.Success && result.Health is Health.Healthy or Health.Warning) ImageNonRepairable = false;
+        }
+        stamp.Last = result;
+        if (result.Status is not (Outcome.Deferred or Outcome.Skipped or Outcome.NotDue))
+            stamp.Attempt = result.Started;
+        if (result.Success)
+        {
+            stamp.Success = time;
+            stamp.Day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(time, zone).DateTime);
+            stamp.Failures = 0;
+            stamp.Retry = null;
+        }
+        else if (result.Status == Outcome.Failed)
+        {
+            stamp.Failures = Math.Min(100, stamp.Failures + 1);
+            stamp.Retry = stamp.Failures > cfg.RetryLimit ? null :
+                time.AddMinutes(new[] { 30, 120, 360 }[stamp.Failures - 1]);
+        }
+        // Completing the required scan and proving integrity are independent facts.
+        if (action.Job == Job.Sfc && (result.Success || result.Status == Outcome.Inconclusive) && result.Started >= SfcOwed)
+            SfcOwed = null;
+        Jobs[Key(action)] = stamp;
+        Recent.Add(result);
+        Recent = Recent.Where(x => x.Ended >= time.AddDays(-cfg.HistoryDays)).TakeLast(4096).ToList();
+    }
+}
+
+public interface IJournal
+{
+    void Begin(Result running);
+    void Commit(History state);
+}
+public sealed class SecureStore(string root) : IJournal
+{
+    string PathOf(string name)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(name, @"\A[A-Za-z][A-Za-z0-9-]{0,40}\.json\z"))
+            throw new InvalidDataException("Invalid internal file name");
+        return Path.Combine(root, name);
+    }
+    public static void CheckPath(string path)
+    {
+        for (string? p = Path.GetFullPath(path); p != null; p = Path.GetDirectoryName(p))
+            if ((File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Unexpected reparse point");
+    }
+    public FileStream Acquire()
+    {
+        CheckPath(root);
+        return new FileStream(Path.Combine(root, "execution.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    }
+    public bool Exists(string name) => File.Exists(PathOf(name));
+    public T Read<T>(string name) where T : class
+    {
+        string path = PathOf(name);
+        CheckPath(path);
+        if (new FileInfo(path).Length > 16 * 1024 * 1024) throw new InvalidDataException("State exceeds limit");
+        return Wire.Read<T>(File.ReadAllText(path));
+    }
+    public void Put<T>(string name, T value)
+    {
+        CheckPath(root);
+        string file = PathOf(name), tmp = Path.Combine(root, Guid.NewGuid() + ".new");
+        byte[] bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(value, Wire.Options);
+        if (bytes.Length > 16 * 1024 * 1024) throw new InvalidDataException("State exceeds limit");
+        using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            stream.Write(bytes);
+            stream.Flush(true);
+        }
+        if (File.Exists(file))
+        {
+            CheckPath(file);
+            File.Replace(tmp, file, file + ".last");
+        }
+        else File.Move(tmp, file);
+    }
+    public History Load()
+    {
+        if (File.Exists(PathOf("operation.json"))) throw new InvalidDataException("Interrupted operation. Reconcile before continuing.");
+        return Validated();
+    }
+    History Validated()
+    {
+        var h = Read<History>("history.json");
+        static bool Invalid(Result r) => r == null || r.Action == null || !Enum.IsDefined(r.Action.Job) ||
+            string.IsNullOrWhiteSpace(r.Action.Target) || r.Id == Guid.Empty || r.Ended == null ||
+            r.Ended < r.Started || r.Status == Outcome.Running || r.Detail == null;
+        if (h.Version != 1 || h.Jobs == null || h.Recent == null || h.Trends == null ||
+            h.Offline == null || h.Checkpoints == null || h.Notices == null || h.RecoverySnapshot == null || h.BatteryAnchor is < 1 or > 31 ||
+            h.Catchups is < 0 or > 3 || h.Recent.Count > 4096 || h.Recent.Any(Invalid) ||
+            h.Trends.Concat(h.RecoverySnapshot).Any(e => e == null || e.Target == null || e.Module == null || e.Source == null || e.Detail == null) ||
+            h.Jobs.Any(pair => pair.Value is not { } s || s.Failures is < 0 or > 100 || s.Success.HasValue != s.Day.HasValue ||
+               s.Last is not { } last || Invalid(last) || History.Key(last.Action) != pair.Key))
+            throw new InvalidDataException("Invalid history. Review protected snapshots.");
+        return h;
+    }
+    public Result Pending()
+    {
+        var op = Read<Result>("operation.json");
+        if (op.Status != Outcome.Running || op.Id == Guid.Empty || op.Ended != null || op.Action == null || !Enum.IsDefined(op.Action.Job) ||
+           op.Started == default || op.Started > DateTimeOffset.UtcNow || string.IsNullOrWhiteSpace(op.Action.Target))
+            throw new InvalidDataException("Invalid operation journal.");
+        return op;
+    }
+    public Result? ReviewCandidate() => File.Exists(PathOf("operation.json")) ? Pending() : Load().Outstanding().FirstOrDefault();
+    // Caller holds the machine lock and has separately established operator authorization.
+    public Result Reconcile(Guid expected, Settings cfg)
+    {
+        cfg.Validate();
+        var op = Pending();
+        if (op.Id != expected) throw new InvalidDataException("Journal changed");
+        var h = Validated();
+        var done = h.Recent.SingleOrDefault(x => x.Id == op.Id);
+        if (done != null && (done.Action != op.Action || done.Started != op.Started)) throw new InvalidDataException("Journal conflict");
+        if (done == null)
+        {
+            done = op with
+            {
+                Ended = DateTimeOffset.UtcNow,
+                Status = Outcome.Interrupted,
+                Health = Health.Unknown,
+                Detail = "Interrupted. Outcome unverified. Review Windows logs before a supervised retry."
+            };
+            h.Record(done, TimeZoneInfo.Local, cfg);
+            if (op.Action.Job == Job.RestoreHealth) h.SfcOwed = op.Started;
+        }
+        Commit(h);
+        return done;
+    }
+    public void Begin(Result running)
+    {
+        if (File.Exists(PathOf("operation.json"))) throw new InvalidDataException("Unresolved operation");
+        Put("operation.json", running);
+    }
+    public void Commit(History state)
+    {
+        Put("history.json", state);
+        File.Delete(PathOf("operation.json"));
+    }
+    public void Log(Result r)
+    {
+        // Only fixed classifications, never tool output, user-supplied paths or exception strings.
+        var line = Wire.Json(new { r.Id, r.Started, r.Ended, r.Action.Job, r.Status, r.Health, r.NativeCode });
+        string path = Path.Combine(root, $"WinSteady-{r.Started.UtcDateTime:yyyyMMdd}.jsonl");
+        if (!File.Exists(path) || new FileInfo(path).Length < 4 * 1024 * 1024)
+            File.AppendAllText(path, line + Environment.NewLine);
+    }
+}

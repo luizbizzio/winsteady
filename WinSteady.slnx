@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="src/WinSteady.Core/WinSteady.Core.csproj" />
+  <Project Path="src/WinSteady.Windows/WinSteady.Windows.csproj" />
+  <Project Path="src/WinSteady.Cli/WinSteady.Cli.csproj" />
+  <Project Path="src/WinSteady.App/WinSteady.App.csproj" />
+  <Project Path="src/WinSteady.Notifications/WinSteady.Notifications.csproj" />
+  <Project Path="tests/WinSteady.Tests/WinSteady.Tests.csproj" />
+</Solution>

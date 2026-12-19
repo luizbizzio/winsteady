@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>WinExe</OutputType><AssemblyName>WinSteady</AssemblyName><UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms><NoWarn>$(NoWarn);WFO0003</NoWarn><WarningsNotAsErrors>WFO0003</WarningsNotAsErrors><ApplicationManifest>app.manifest</ApplicationManifest></PropertyGroup>
+  <PropertyGroup><ApplicationIcon>Assets/WinSteady.ico</ApplicationIcon></PropertyGroup>
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="Assets/WinSteady.ico" />
+    <AssemblyMetadata Include="WinSteadyPublisherSha256" Value="$(WinSteadyPublisherSha256)" />
+    <Content Include="Languages/*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="WinSteady.Tests" />
+    <ProjectReference Include="../WinSteady.Core/WinSteady.Core.csproj"/>
+  </ItemGroup>
+  <ItemGroup Condition="'$(WinSteadyDesignPreview)' != 'true'">
+    <ProjectReference Include="../WinSteady.Windows/WinSteady.Windows.csproj"/>
+    <ProjectReference Include="../WinSteady.Notifications/WinSteady.Notifications.csproj"/>
+    <Compile Remove="DesignPreview/**/*.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(WinSteadyDesignPreview)' == 'true'">
+    <AssemblyName>WinSteady.DesignPreview</AssemblyName>
+    <DefineConstants>$(DefineConstants);WINSTEADY_DESIGN_PREVIEW</DefineConstants>
+    <IsPublishable>false</IsPublishable>
+    <IsPackable>false</IsPackable>
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)/../../.build/design-preview/design-packages.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(WinSteadyDesignPreview)' == 'true'">
+    <Compile Remove="WindowsDashboard.cs;Elevation.cs;TempCleanup.cs" />
+    <Compile Include="../WinSteady.Windows/Activity.cs" Link="DesignPreview/Activity.cs" />
+  </ItemGroup>
+  <Target Name="RejectDesignDistribution" BeforeTargets="PrepareForBuild;Publish;Pack">
+    <Error Condition="'$(WinSteadyDesignPreview)' == 'true' and ('$(Configuration)' != 'Debug' or '$(WinSteadyValidation)' != 'Preview' or '$(RuntimeIdentifier)' != '')" Text="Design Preview is a local Debug build only." />
+    <Error Condition="'$(WinSteadyDesignPreview)' != 'true' and $([System.String]::Copy('$(DefineConstants)').Contains('WINSTEADY_DESIGN_PREVIEW'))" Text="Design Preview requires its dedicated build property." />
+  </Target>
+  <Target Name="RejectDesignPublish" BeforeTargets="Publish;Pack" Condition="'$(WinSteadyDesignPreview)' == 'true'">
+    <Error Text="Design Preview cannot be published or packed." />
+  </Target>
+</Project>

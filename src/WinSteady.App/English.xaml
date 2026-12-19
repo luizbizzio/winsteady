@@ -1,0 +1,7 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:s="clr-namespace:System;assembly=System.Runtime">
+  <s:String x:Key="Check">_Check now</s:String>
+  <s:String x:Key="Preview">_Preview maintenance</s:String>
+  <s:String x:Key="Export">_Export report</s:String>
+  <s:String x:Key="Coverage">Checks run locally. Unknown results require review.</s:String>
+  <s:String x:Key="Empty">No observations yet</s:String>
+</ResourceDictionary>

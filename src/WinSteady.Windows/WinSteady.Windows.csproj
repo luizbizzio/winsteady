@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../WinSteady.Core/WinSteady.Core.csproj"/>
+    <ProjectReference Include="../WinSteady.Notifications/WinSteady.Notifications.csproj"/>
+    <PackageReference Include="System.Management"/>
+    <PackageReference Include="System.Diagnostics.EventLog"/>
+  </ItemGroup>
+</Project>

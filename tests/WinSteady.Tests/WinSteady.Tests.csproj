@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><IsPackable>false</IsPackable><IsTestProject>true</IsTestProject><UseWPF>true</UseWPF></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk"/>
+    <PackageReference Include="xunit"/>
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all"/>
+    <Using Include="Xunit"/>
+    <Using Include="System.IO"/>
+    <EmbeddedResource Include="../../config/defaults.json" LogicalName="defaults.json" />
+    <ProjectReference Include="../../src/WinSteady.App/WinSteady.App.csproj"/>
+    <ProjectReference Include="../../src/WinSteady.Windows/WinSteady.Windows.csproj"/>
+  </ItemGroup>
+</Project>

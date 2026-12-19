@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><AssemblyTitle>WinSteady command line</AssemblyTitle></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../WinSteady.Core/WinSteady.Core.csproj"/>
+    <ProjectReference Include="../WinSteady.Windows/WinSteady.Windows.csproj"/>
+    <ProjectReference Include="../WinSteady.Notifications/WinSteady.Notifications.csproj"/>
+  </ItemGroup>
+</Project>

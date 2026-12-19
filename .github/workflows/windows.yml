@@ -1,0 +1,112 @@
+name: WinSteady validation
+on:
+  workflow_call:
+  pull_request:
+  push:
+    branches: ['**']
+    # Version tags invoke these same checks through the release workflow.
+    tags-ignore: ['v*']
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+  POWERSHELL_TELEMETRY_OPTOUT: '1'
+  POWERSHELL_UPDATECHECK: 'Off'
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: x64
+            shell: desktop
+          - rid: x64
+            shell: lts
+          - rid: arm64
+            shell: compile
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@d4c94342e560b34958eacfc5d055d21461ed1c5d
+        with:
+          global-json-file: global.json
+      - run: dotnet restore WinSteady.slnx --locked-mode
+      - name: Check translation catalogs and placeholders
+        if: matrix.shell == 'desktop'
+        shell: pwsh
+        run: |
+          ./scripts/extract-strings.ps1 -Check
+          ./scripts/test-localization.ps1
+      - name: Build isolated Design Preview for GUI regression tests
+        if: matrix.shell == 'desktop'
+        shell: pwsh
+        run: |
+          ./scripts/design-preview.ps1 -BuildOnly
+          $assembly = Resolve-Path '.build/design-preview/bin/WinSteady.App/debug/WinSteady.DesignPreview.dll'
+          "WINSTEADY_TEST_DESIGN_ASSEMBLY=$assembly" >> $env:GITHUB_ENV
+      - name: Test production capabilities with isolated providers
+        if: matrix.shell == 'desktop'
+        run: dotnet test tests/WinSteady.Tests -c Release --no-restore -p:WinSteadyValidation=Release
+      - run: dotnet build WinSteady.slnx -c Release --no-restore
+      - if: matrix.shell == 'desktop'
+        run: ./scripts/test-profiles.ps1
+      - if: matrix.shell == 'desktop'
+        shell: powershell
+        run: ./scripts/test-lab-console.ps1
+      - if: matrix.shell == 'desktop'
+        run: dotnet test tests/WinSteady.Tests -c Release --no-build
+      - run: ./scripts/package.ps1 -Architecture ${{ matrix.rid }} -Installer
+      - if: matrix.shell == 'desktop'
+        shell: powershell
+        run: ./scripts/test-shell.ps1
+      - if: matrix.shell == 'lts'
+        shell: pwsh
+        run: |
+          $uri = 'https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x64.zip'
+          Invoke-WebRequest $uri -OutFile lts.zip
+          if ((Get-FileHash lts.zip).Hash -ne '6be9b24d7675e053209e4c7a388f01524d95c8eb083523b45ee40523d91a463a') {throw 'Unexpected archive'}
+          Expand-Archive lts.zip .build/lts
+          .build/lts/pwsh.exe -NoProfile -File scripts/test-lab-console.ps1
+          if ($LASTEXITCODE) {throw 'Pseudoconsole tests failed'}
+          .build/lts/pwsh.exe -NoProfile -File scripts/test-shell.ps1
+      - run: ./scripts/verify-package.ps1 -Architecture ${{ matrix.rid }}
+  # Independent, disposable hosted machines. Never run on a self-hosted machine.
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, windows-11-arm]
+        scenario: [fresh, upgrade]
+    runs-on: ${{ matrix.runner }}
+    env:
+      RID: ${{ matrix.runner == 'windows-11-arm' && 'arm64' || 'x64' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@d4c94342e560b34958eacfc5d055d21461ed1c5d
+        with:
+          global-json-file: global.json
+      - run: dotnet restore WinSteady.slnx --locked-mode
+      - name: Require native hosted Windows and native SDK
+        shell: pwsh
+        run: |
+          if ('${{ runner.environment }}' -ne 'github-hosted' -or '${{ runner.arch }}' -ne $env:RID -or
+              [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne $env:RID) { throw 'Wrong runner' }
+          if ((dotnet --info | Out-String) -notmatch "win-$env:RID\b") { throw 'Wrong SDK' }
+      - run: dotnet test tests/WinSteady.Tests -c Release --no-restore -p:WinSteadyValidation=Release
+      - run: ./scripts/package.ps1 -Architecture $env:RID -Installer -Validation Release
+      - run: ./scripts/verify-package.ps1 -Architecture $env:RID
+      - shell: powershell
+        run: ./scripts/test-shell.ps1 -Cli "artifacts/win-$env:RID/cli/WinSteady.Cli.exe" -Validation Release
+      - shell: pwsh
+        run: ./scripts/test-shell.ps1 -Cli "artifacts/win-$env:RID/cli/WinSteady.Cli.exe" -Validation Release
+      - shell: pwsh
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: ./scripts/test-install.ps1 -Setup "artifacts/WinSteady-Setup-$env:RID.exe" -Architecture $env:RID -Upgrade:('${{ matrix.scenario }}' -eq 'upgrade')

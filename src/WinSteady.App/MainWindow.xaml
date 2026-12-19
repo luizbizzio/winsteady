@@ -1,0 +1,132 @@
+<Window x:Class="WinSteady.App.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:WinSteady.App"
+        Title="WinSteady" Icon="Assets/WinSteady.ico" Width="1100" Height="780" MinWidth="520" MinHeight="400"
+        WindowStartupLocation="CenterScreen" SizeChanged="Adapt"
+        FontFamily="Segoe UI Variable, Segoe UI" FontSize="14" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        Background="{DynamicResource Canvas}" Foreground="{DynamicResource Ink}">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="PresentationStyles.xaml"/></ResourceDictionary.MergedDictionaries>
+            <DataTemplate x:Key="NavigationEntry" DataType="{x:Type local:PageInfo}">
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding Icon}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                    <Ellipse x:Name="AlertDot" Grid.Column="1" Width="8" Height="8" HorizontalAlignment="Right" Margin="0,0,10,0" Visibility="Collapsed"
+                             Fill="{DynamicResource WarnInk}" Tag="{Binding Name}" ToolTip="{Binding Alert}"/>
+                    <TextBlock Grid.Column="1" Text="{Binding Label}" VerticalAlignment="Center" Margin="6,0,2,0">
+                        <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
+                            <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers></Style></TextBlock.Style>
+                    </TextBlock>
+                </Grid>
+            </DataTemplate>
+        </ResourceDictionary>
+    </Window.Resources>
+    <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition x:Name="NavigationWidth" Width="190"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Border Background="{DynamicResource Rail}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+            <DockPanel Margin="7,0">
+                <Grid x:Name="BrandHeader" DockPanel.Dock="Top" Margin="4,14,0,13">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="33"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <Border x:Name="BrandMark" Background="#0B3D3A" CornerRadius="7" Width="31" Height="31" AutomationProperties.Name="WinSteady logo">
+                        <Viewbox Stretch="Uniform">
+                            <Canvas Width="120" Height="120">
+                                <Canvas Canvas.Left="11" Canvas.Top="6">
+                                    <Canvas.RenderTransform><ScaleTransform ScaleX="0.8" ScaleY="0.8"/></Canvas.RenderTransform>
+                                    <Path Fill="#99F6E4" Data="M94 66 C100 66 102 58 104 52 C106 46 110 42 115 44 C120 46 120 54 116 58 C113 61 111 64 107 68 C103 72 98 74 94 74 Z M76 86 C76 98 78 106 86 106 C92 106 94 102 91 97 C89 93 90 90 90 86 Z M30 86 C30 98 28 106 20 106 C14 106 12 102 15 97 C17 93 16 90 16 86 Z M12 74 L2 80 L12 83 Z"/>
+                                    <Path Fill="#14B8A6" Data="M12 80 C12 50 34 28 58 28 C82 28 100 50 100 80 Z"/>
+                                    <Rectangle Canvas.Left="8" Canvas.Top="78" Width="96" Height="9" RadiusX="4.5" RadiusY="4.5" Fill="#5EEAD4"/>
+                                    <Path Stroke="#0B3D3A" StrokeThickness="3.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M58 31 V76 M36 76 C36 62 41 48 50 37 M80 76 C80 62 75 48 66 37 M17 60 Q58 46 97 60"/>
+                                    <Ellipse Canvas.Left="110.8" Canvas.Top="47.8" Width="4.4" Height="4.4" Fill="#0B3D3A"/>
+                                </Canvas>
+                            </Canvas>
+                        </Viewbox>
+                    </Border>
+                    <TextBlock x:Name="Brand" Grid.Column="1" Text="WinSteady" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="18"/>
+                </Grid>
+                <!-- Which mode this window runs in. It switches to the other one. -->
+                <Button x:Name="AdministratorButton" DockPanel.Dock="Bottom" Style="{StaticResource ModeLink}" Click="OpenAdministrator" Visibility="Collapsed"
+                        Margin="0,0,0,8" AutomationProperties.AutomationId="AccessMode">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock x:Name="AdministratorIcon" Text="&#xE77B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                        <StackPanel Grid.Column="1" Margin="6,0,2,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="AdministratorLabel" Text="User mode" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="AdministratorHint" Text="Switch to administrator" FontSize="11" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Grid>
+                </Button>
+                <Border DockPanel.Dock="Bottom" Height="1" Margin="6,0,6,6" Background="{DynamicResource Line}"
+                        Visibility="{Binding Visibility, ElementName=AdministratorButton}"/>
+                <ListBox x:Name="SettingsNavigation" Margin="0,0,0,6" DockPanel.Dock="Bottom" AutomationProperties.Name="Settings navigation" SelectionChanged="Navigate"
+                         ItemTemplate="{StaticResource NavigationEntry}" ItemContainerStyle="{StaticResource NavigationItem}"
+                         HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="0"/>
+                <StackPanel x:Name="DesignPanel" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="6,0,6,10">
+                    <TextBlock x:Name="DesignModeLabel" Foreground="{DynamicResource Muted}" FontSize="11" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                    <ComboBox x:Name="DesignScenarios" AutomationProperties.Name="Design preview scenario"/>
+                </StackPanel>
+                <Button x:Name="TaskIndicator" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="0,0,0,8" Padding="10,8" HorizontalContentAlignment="Stretch"
+                        Style="{StaticResource ActionButton}" Click="OpenTask" AutomationProperties.Name="Check in progress">
+                    <StackPanel>
+                        <TextBlock x:Name="TaskText" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                        <ProgressBar x:Name="TaskBar" Height="3" Margin="0,6,0,0" Foreground="{DynamicResource Accent}" Maximum="100"/>
+                    </StackPanel>
+                </Button>
+                <StackPanel x:Name="BackgroundPanel" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="10,0,10,12">
+                    <TextBlock x:Name="BackgroundText" FontSize="12" TextWrapping="Wrap"/>
+                    <ProgressBar x:Name="BackgroundBar" Height="3" Margin="0,6,0,0" Foreground="{DynamicResource Accent}" Maximum="100"
+                                 AutomationProperties.Name="Maintenance progress"/>
+                    <Button x:Name="StopScanButton" Content="Stop scan" Style="{DynamicResource ActionButton}" Margin="0,8,0,0" HorizontalAlignment="Left"
+                            Visibility="Collapsed" Click="StopScan" AutomationProperties.AutomationId="StopScan"/>
+                </StackPanel>
+                <ListBox x:Name="Pages" AutomationProperties.Name="Navigation" SelectionChanged="Navigate"
+                         ItemTemplate="{StaticResource NavigationEntry}"
+                         ItemContainerStyle="{StaticResource NavigationItem}" HorizontalContentAlignment="Stretch"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         KeyboardNavigation.DirectionalNavigation="Contained"
+                         Background="Transparent" BorderThickness="0" Padding="0">
+                </ListBox>
+            </DockPanel>
+        </Border>
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <Border x:Name="TopBar" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Background="{DynamicResource Canvas}" Padding="14,4">
+                <DockPanel LastChildFill="False">
+                    <WrapPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                        <TextBlock x:Name="ModeLabel" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" FontSize="11" FontWeight="SemiBold" Margin="0,5,11,5"/>
+                    </WrapPanel>
+                </DockPanel>
+            </Border>
+            <ScrollViewer Grid.Row="2" x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                          PanningMode="VerticalOnly" SizeChanged="Adapt" AutomationProperties.Name="Page content">
+                <Grid x:Name="ContentShell" MaxWidth="1680" HorizontalAlignment="Center" Margin="24,18,24,17" KeyboardNavigation.TabNavigation="Continue">
+                    <StackPanel>
+                        <TextBlock x:Name="Heading" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,12" Focusable="True" AutomationProperties.HeadingLevel="Level1"/>
+                        <WrapPanel x:Name="Topics" Visibility="Collapsed" Margin="0,0,0,10"/>
+                        <StackPanel x:Name="PageBody"/>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
+
+            <!-- Messages float over the bottom of the page, so nothing is pushed down while you use it. -->
+            <StackPanel Grid.Row="2" VerticalAlignment="Bottom" MaxWidth="900" Margin="24,0,24,16">
+                <StackPanel x:Name="OperationFeedback"/>
+                <Border Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Padding="14,10"
+                        Visibility="{Binding Visibility, ElementName=StatusBar}">
+                <Grid x:Name="StatusBar" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="Foot" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="12" AutomationProperties.LiveSetting="Polite"/>
+                        <ProgressBar x:Name="Busy" Visibility="Collapsed" Height="3" Margin="0,6,18,3" Foreground="{DynamicResource Accent}" AutomationProperties.Name="Operation progress"/>
+                    </StackPanel>
+                    <Button Grid.Column="1" Style="{StaticResource ActionButton}" Content="Cancel check" x:Name="CancelButton" Click="Cancel" Visibility="Collapsed" Padding="10,4" Margin="10,0,0,0"/>
+                </Grid>
+                </Border>
+            </StackPanel>
+
+        </Grid>
+        <Border x:Name="WelcomeLayer" Grid.ColumnSpan="2" Visibility="Collapsed" Background="{DynamicResource Canvas}"/>
+    </Grid>
+</Window>

@@ -1,0 +1,14 @@
+<Project>
+  <!-- Two builds: Preview (monitoring) and Release (every feature). -->
+  <ItemGroup>
+    <AssemblyMetadata Include="WinSteadyProfile" Value="$(WinSteadyValidation)" />
+  </ItemGroup>
+  <Target Name="VerifyWinSteadyProfile" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <_LabCount>$([System.Text.RegularExpressions.Regex]::Matches('$(DefineConstants)', 'WINSTEADY_VALIDATED_[A-Za-z0-9_]+').Count)</_LabCount>
+    </PropertyGroup>
+    <Error Condition="'$(WinSteadyValidation)'!='Preview' and '$(WinSteadyValidation)'!='Release'" Text="Unknown WinSteady build profile. Use Preview or Release." />
+    <Error Condition="'$(WinSteadyValidation)'=='Preview' and '$(_LabCount)'!='0'" Text="A preview cannot enable features that change the PC." />
+    <Error Condition="'$(WinSteadyValidation)'=='Release' and '$(_LabCount)'!='5'" Text="A release enables every feature." />
+  </Target>
+</Project>

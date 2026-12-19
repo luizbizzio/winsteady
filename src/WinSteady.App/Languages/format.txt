@@ -1,0 +1,34 @@
+Antivirus.cs: {count} registered, {active} reporting On. {string.Join(
+Antivirus.cs: {name} · {state switch { 0 => 
+Engine.cs: $ErrorActionPreference='Stop'; $start=Get-Date; Start-MpScan -ScanType {kind}Scan; if(@(Get-MpThreatDetection | Where-Object InitialDetectionTime -ge $start).Count){{exit 3}}
+Engine.cs: Last attempted {stamp.Attempt?.ToString(
+Engine.cs: Last full boot {i.Captured - boot.Elapsed:u}
+Engine.cs: Retry after {retry:u}
+Inventory.cs: Unresolved critical {risk.Module} reading at {risk.Observed:u}
+MaintenanceCommands.cs: WinSteady could not finish (0x{ex.HResult:X8}).
+Messages.cs: Save your work. Restart Windows after {minutes} minutes? Select No to postpone or Cancel to stop for today. Any new activity after approval cancels the countdown.
+Monitoring.cs: {e.Module} on {e.Observed:u} followed an update record on {update.Observed:u}. Correlation only. Cause unconfirmed.
+Native.cs: CBS records during SFC: {repaired} repair attempts, {unresolved} unresolved indications. Verify final result before another repair.
+Native.cs: DISM {r.Job} is still running ({elapsed.Elapsed.TotalMinutes:F1} min elapsed). Review the DISM log for progress.
+Native.cs: {tool} is still running ({elapsed.TotalMinutes:F1} min elapsed).
+Native.cs: {tool} is still running ({elapsed.TotalMinutes:F1} min elapsed, {Interlocked.Read(ref observed)} output characters observed).
+Nvme.cs: Health log unavailable (Windows {Marshal.GetLastPInvokeError()}).
+Offline.cs: Boot check report matched volume. Review Wininit record {record.Value} for the Windows result.
+PowerPlan.cs: Hibernate after sleep · AC {Read(id, true)} s · battery {Read(id, false)} s. Zero means no configured timeout.
+PowerPlan.cs: Sleep timeout · AC {Read(id, true, true)} s · battery {Read(id, false, true)} s. Preserved by WinSteady.
+Probe.cs: Generic check status {status}. Targeted offline repair status unverified.
+Probe.cs: {letter} {volume.FileSystem} · Capacity could not be verified.
+Probe.cs: {letter} {volume.FileSystem} · {free / 1073741824d:F1} GiB available of {total / 1073741824d:F1} GiB
+Recovery.cs: Could not read the BitLocker state of {d[
+Recovery.cs: Off for {drive}. Windows cannot make restore points.
+Recovery.cs: On for {drive}, using up to {share}% of the drive.
+Recovery.cs: {count} restore points visible.
+Reports.cs: <h2>Policy preview</h2><p>As of {PlannedAt:u}. No changes authorized.</p><ul>
+Reports.cs: <h2>{E(Overall(now))}</h2><p>{Created:u} · Local report · Coverage depends on available providers.</p>
+Sessions.cs: WinSteady authorized restart {Guid.NewGuid():D}
+SettingsChange.cs: {key} verified as {desired}.
+SettingsChange.cs: {key} was changed outside WinSteady and could not be restored.
+SettingsChange.cs: {key} was changed outside WinSteady. Your choice ({change.Applied}) was restored.
+State.cs: Administrator reviewed {pending.Action.Job} ({pending.Id}).{observation} Outcome unverified. Recheck required.
+StorageEvents.cs: *[System[{filter} and TimeCreated[timediff(@SystemTime) <= 2592000000]]]
+StorageEvents.cs: Volume-matched NTFS error {e.Id}. Review existing checks before scheduling.
