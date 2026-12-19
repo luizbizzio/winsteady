@@ -225,6 +225,93 @@ public class Readiness
         i.Compare(h);
         Assert.Contains(i.Checks, x => x.Health == Health.Critical);
     }
+    // An old uncorrectable error is a warning. A new one stays critical for 30 days, not just until the next check.
+    [Fact]
+    public void NewLostDataStaysCriticalForThirtyDays()
+    {
+        var i = new Inventory();
+        History h = new();
+        Evidence Reading(DateTimeOffset at, double count, Health health = Health.Warning) =>
+            new("SMART", "d", health, "fixture", "", at, Metrics: new() { { "ReadErrorsUncorrected", count } });
+        h.Trends.Add(Reading(i.Captured.AddDays(-10), 1));
+        h.Trends.Add(Reading(i.Captured.AddDays(-5), 2));
+        h.Trends.Add(Reading(i.Captured.AddDays(-1), 2));
+        i.Checks.Add(Reading(i.Captured, 2));
+        i.Compare(h);
+        Assert.True(i.For(new(Job.Sfc), new(), i.Captured).CriticalDisk);
+        var later = new Inventory { Captured = i.Captured.AddDays(25) };
+        later.Checks.Add(Reading(later.Captured, 2));
+        later.Compare(h);
+        Assert.False(later.For(new(Job.Sfc), new(), later.Captured).CriticalDisk);
+        // An older critical reading is settled by a later complete one that is not critical.
+        History held = new();
+        held.Trends.Add(Reading(i.Captured.AddDays(-1), 5, Health.Critical));
+        Assert.Single(held.CriticalHolds(i.Captured));
+        held.Trends.Add(new("SMART", "d", Health.Unknown, "fixture", "Counters not exposed", i.Captured));
+        Assert.Single(held.CriticalHolds(i.Captured));
+        held.Trends.Add(Reading(i.Captured, 5));
+        Assert.Empty(held.CriticalHolds(i.Captured.AddMinutes(1)));
+    }
+    // A step cut off by a shutdown becomes a failure with a retry, not a hold that stops all maintenance.
+    [Fact]
+    public void UnfinishedStepBecomesARetry()
+    {
+        var fixture = Directory.CreateTempSubdirectory("WinSteady-fixture-");
+        try
+        {
+            var store = new SecureStore(fixture.FullName);
+            store.Put("history.json", new History());
+            Assert.Null(store.Abandon(new(), DateTimeOffset.UtcNow));
+            var running = new Result(new(Job.RestoreHealth), Outcome.Running, Health.Unknown, "Verification pending") { Started = DateTimeOffset.UtcNow.AddMinutes(-5) };
+            store.Begin(running);
+            Assert.Throws<InvalidDataException>(() => store.Load());
+            var done = store.Abandon(new(), DateTimeOffset.UtcNow);
+            Assert.Equal(Outcome.Failed, done!.Status);
+            var h = store.Load();
+            var stamp = h.Get(new(Job.RestoreHealth));
+            Assert.NotNull(stamp.Retry);
+            Assert.False(WinSteady.Core.Calendar.AutomaticHold(stamp, new(), DateTimeOffset.UtcNow.AddHours(1)));
+            Assert.Equal(running.Started, h.SfcOwed);
+            Assert.Empty(h.Outstanding());
+        }
+        finally { fixture.Delete(true); }
+    }
+    // A damaged history falls back to the copy from the previous save instead of stopping every run.
+    [Fact]
+    public void DamagedHistoryUsesThePreviousCopy()
+    {
+        var fixture = Directory.CreateTempSubdirectory("WinSteady-fixture-");
+        try
+        {
+            var store = new SecureStore(fixture.FullName);
+            var first = new History { Catchups = 1 };
+            store.Put("history.json", first);
+            store.Put("history.json", new History { Catchups = 2 });
+            File.WriteAllText(Path.Combine(fixture.FullName, "history.json"), "{\"Version\":1,");
+            Assert.Equal(1, store.Load().Catchups);
+            File.WriteAllText(Path.Combine(fixture.FullName, "history.json.last"), "broken");
+            Assert.ThrowsAny<Exception>(() => store.Load());
+            store.Put("settings.json", new Settings { RetryLimit = 2 });
+            store.Put("settings.json", new Settings { RetryLimit = 1 });
+            File.WriteAllText(Path.Combine(fixture.FullName, "settings.json"), "");
+            Assert.Equal(2, store.Read<Settings>("settings.json").RetryLimit);
+            // Settings that read but are out of range (RetryLimit 9) also fall back, first to the copy, then to the defaults.
+            File.WriteAllText(Path.Combine(fixture.FullName, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new Settings { RetryLimit = 9 }, Wire.Options));
+            Assert.Equal(2, store.Read<Settings>("settings.json").RetryLimit);
+            File.WriteAllText(Path.Combine(fixture.FullName, "settings.json.last"), "broken");
+            Assert.Equal(new Settings().RetryLimit, store.Read<Settings>("settings.json").RetryLimit);
+        }
+        finally { fixture.Delete(true); }
+    }
+    // A clock moved back during a job must not leave an invalid history.
+    [Fact]
+    public void ClockMovedBackKeepsHistoryValid()
+    {
+        var h = new History();
+        var now = DateTimeOffset.UtcNow;
+        h.Record(new(new(Job.Sfc), Outcome.Completed, Health.Healthy, "") { Started = now, Ended = now.AddMinutes(-3) }, TimeZoneInfo.Utc, new());
+        Assert.Equal(now, h.Recent.Single().Ended);
+    }
     [Fact]
     public void RecordRedaction()
     {

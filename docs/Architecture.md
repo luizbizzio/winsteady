@@ -31,7 +31,7 @@ Assume malicious local standard users, malformed device names, incomplete Window
 
 Health describes available evidence. Execution status describes what ran. Unknown, unsupported, stale and not applicable remain distinct. A result includes an operation ID, action target, times, status, health, evidence summary, optional diagnostic reference, native result, reboot and permission information. A completed process is insufficient proof of repaired health.
 
-State schema 1 stores UTC attempt and success, local completion day, retry counters, pending follow-up SFC, observations, event checkpoints, notices and bounded history. A machine-wide exclusive file lock lives in the ACL-protected machine directory. The operation journal precedes a sensitive call. State replacement precedes journal removal. A surviving journal blocks new privileged work. Future schemas require explicit migration before adoption. Never reset history to resolve a damaged snapshot.
+State schema 1 stores UTC attempt and success, local completion day, retry counters, pending follow-up SFC, observations, event checkpoints, notices and bounded history. A machine-wide exclusive file lock lives in the ACL-protected machine directory. The operation journal precedes a sensitive call. State replacement precedes journal removal. A surviving journal, once no Windows repair tool is running, is recorded as a failure to retry at the next maintenance run, update or setup. A damaged history or settings file falls back to the copy from the previous save. Future schemas require explicit migration before adoption. Never reset history to resolve a damaged snapshot.
 
 ## Dependency and update decisions
 

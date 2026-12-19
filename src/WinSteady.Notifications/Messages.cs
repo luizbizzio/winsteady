@@ -10,10 +10,10 @@ public static partial class Messages
         uint style, int timeout, out int answer, int wait);
     public static bool Due(History h, string key, DateTimeOffset now, bool critical) =>
         !h.Notices.TryGetValue(key, out var last) || now - last >= TimeSpan.FromHours(critical ? 6 : 24);
-    public static bool Warn(int session, bool critical)
+    // Critical findings only. Warnings stay on the tray icon and in the window.
+    public static bool Warn(int session)
     {
-        string body = critical ? "Critical health alert. Back up your data now. Open WinSteady for details." :
-            "WinSteady needs attention. View local maintenance history.";
+        const string body = "Critical health alert. Back up your data now. Open WinSteady for details.";
         return session > 0 && Send(0, session, "WinSteady", 18, body, body.Length * 2, 0x30, 60, out _, 0) != 0;
     }
     public static bool ReportCompletion(int session)

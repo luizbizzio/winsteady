@@ -25,8 +25,11 @@ public class HardwareReview
     {
         Assert.True(Probe.LowLoad([95, 30, 20, 25], 60));
         Assert.False(Probe.LowLoad([95, 90, 70], 60));
-        Assert.False(Probe.LowLoad([10, null], 60));
-        Assert.False(Probe.LowLoad([], 60));
+        // A load Windows does not report holds nothing.
+        Assert.True(Probe.LowLoad([10, null], 60));
+        Assert.True(Probe.LowLoad([null], 60));
+        Assert.True(Probe.LowLoad([], 60));
+        Assert.False(Probe.LowLoad([95, null], 60));
     }
 
     [Theory]
@@ -102,6 +105,23 @@ public class HardwareReview
         var left = checks.Where(c => c.Health == Health.Warning).ToList();
         Assert.Single(left);
         Assert.StartsWith("Some Driver Update", left[0].Detail);
+        // The same on a Windows in Portuguese. A .NET update is not replaced by a Windows one.
+        checks =
+        [
+            Row("2026-11 Atualização de Visualização (KB5132057) (26300.10075)", 4, 1),
+            Row("2026-11 Atualização Cumulativa para .NET Framework 3.5 e 4.8.1 para Windows 11 (KB5050001)", 4, 1),
+            Row("2026-12 Atualização de Segurança (KB5143579) (26300.10251)", 2, 30),
+        ];
+        Monitoring.Settle(checks);
+        Assert.Contains(".NET", checks.Single(c => c.Health == Health.Warning).Detail);
+        // A Defender platform update installed later does not stand in for a failed Windows update.
+        checks =
+        [
+            Row("2026-12 Atualização Cumulativa (KB5143579) (26300.10251)", 4, 1),
+            Row("2026-12 Update for Windows Security platform antimalware platform - KB5007651 (Version 1.0.2507.26002)", 2, 5),
+        ];
+        Monitoring.Settle(checks);
+        Assert.Single(checks, c => c.Health == Health.Warning);
     }
 
     [Fact]

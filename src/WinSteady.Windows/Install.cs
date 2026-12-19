@@ -163,6 +163,18 @@ public static class Install
                 }
                 store.Put("space-default.json", new ScheduleOff(DateTimeOffset.UtcNow));
             }
+            // The critical space level moved from 25 GiB or 5% to 10 GiB or 1%: it holds the jobs that need room,
+            // and the old one held them on most small SSDs. Done once, so choosing the old values later is kept.
+            if (!File.Exists(Path.Combine(Private, "critical-space-default.json")))
+            {
+                if (cfg is { CriticalGiB: 25, CriticalPercent: 5 })
+                {
+                    cfg = cfg with { CriticalGiB = 10, CriticalPercent = 1 };
+                    cfg.Validate();
+                    store.Put("settings.json", cfg);
+                }
+                store.Put("critical-space-default.json", new ScheduleOff(DateTimeOffset.UtcNow));
+            }
             // Waiting for a quiet CPU used to be on at 60%. It is now off by default. Done once, so turning it on later is kept.
             if (!File.Exists(Path.Combine(Private, "cpu-default.json")))
             {
@@ -185,6 +197,11 @@ public static class Install
                 foreach (var copy in new[] { file, file + ".last" }) File.Delete(Path.Combine(Private, copy));
             foreach (var copy in new[] { "answers.json", "answers.json.last" }) File.Delete(Path.Combine(Public, copy));
             Shared.Publish(store);
+            // A step cut off by a shutdown, with no tool left running, becomes a failure to retry. Otherwise its journal
+            // would make registering the tasks fail, and setup could not finish.
+            if (!ServicingActivity.LeftBehind())
+                try { if (store.Abandon(cfg, DateTimeOffset.UtcNow) is { } abandoned) store.Log(abandoned); }
+                catch (InvalidDataException) { }
             Synchronize(store, cfg, force: true);
             RegisterApply(store);
         }
@@ -309,9 +326,9 @@ public static class Install
 
     static void SetTask(SecureStore store, Settings cfg)
     {
-        var current = store.Load();
-        if (current.Outstanding().Any())
-            throw new InvalidOperationException("Reconcile pending operations before scheduling.");
+        // Reads (and so validates) the history. An interrupted or restart-pending job does not stop scheduling: the
+        // next maintenance run needs this schedule, and the job keeps its own hold there.
+        store.Load();
         cfg.Validate();
         var owner = store.Read<Ownership>("installation.json");
         string source = "WinSteady/" + owner.Id.ToString("N");
@@ -360,7 +377,7 @@ public static class Install
                     registered.SetSecurityDescriptor(TaskAcl, ExplicitPrincipal);
                     CheckOwnedTask(registered, source, TaskArguments(name));
                     VerifyTaskAcl((string)registered.GetSecurityDescriptor(7));
-                    if (!(bool)registered.Enabled || !Tasks.Matches((string)registered.Xml, restart ? cfg.WindowStart!.Value : cfg.Maintenance))
+                    if (!(bool)registered.Enabled || !Tasks.Matches((string)registered.Xml, restart ? cfg.WindowStart!.Value : cfg.Maintenance, restart))
                         throw new InvalidDataException("Task schedule readback failed.");
                 }
         });

@@ -35,13 +35,18 @@ public static partial class PowerPlan
     }
     public static void Inspect(Inventory i, bool? policyOff = null)
     {
-        var id = Active();
-        Queries.Try(i, "Sleep", () => i.Add("Sleep", "machine", Health.NotApplicable, "Power plan",
-            $"Sleep timeout · AC {Read(id, true, true)} s · battery {Read(id, false, true)} s. Preserved by WinSteady."));
-        i.Add("Hibernation", "machine", Health.NotApplicable, "Power plan",
-            $"Hibernate after sleep · AC {Read(id, true)} s · battery {Read(id, false)} s. Zero means no configured timeout.",
-            "A timer is not a guarantee of Modern Standby behavior.",
-            HibernationMetrics(id));
+        // Some plans (a managed PC, an OEM plan) do not expose every timer. Each reading stands on its own, so one
+        // that cannot be read does not hide the others or the Fast Startup state.
+        Queries.Try(i, "Power plan", () =>
+        {
+            var id = Active();
+            Queries.Try(i, "Sleep", () => i.Add("Sleep", "machine", Health.NotApplicable, "Power plan",
+                $"Sleep timeout · AC {Read(id, true, true)} s · battery {Read(id, false, true)} s. Preserved by WinSteady."));
+            Queries.Try(i, "Hibernation", () => i.Add("Hibernation", "machine", Health.NotApplicable, "Power plan",
+                $"Hibernate after sleep · AC {Read(id, true)} s · battery {Read(id, false)} s. Zero means no configured timeout.",
+                "A timer is not a guarantee of Modern Standby behavior.",
+                HibernationMetrics(id)));
+        });
         // The policy rarely changes, so a quick refresh reuses what the last full check found.
         bool disabled = policyOff ?? (Native.Run(Tool.Powercfg, "/a") is { Exit: 0 } states &&
             System.Text.RegularExpressions.Regex.IsMatch(states.Text, @"(?im)^\s*Fast Startup\s*\r?\n\s*This action is disabled in the current system policy\."));
@@ -55,10 +60,19 @@ public static partial class PowerPlan
     public static Summary Refresh(Summary summary)
     {
         var i = new Inventory();
-        Inspect(i, summary.Checks.Any(e => e.Module == "Fast Startup" && e.Detail.Contains("policy", StringComparison.Ordinal)));
-        // Other readings share these module names (power capabilities under Sleep), so only these sources are replaced.
-        bool Mine(Evidence e) => e.Source is "Power plan" or "powercfg /a and registry";
-        return summary with { Checks = summary.Checks.Where(e => !Mine(e)).Concat(i.Checks.Where(Mine)).ToList() };
+        // The window calls this every time it shows the report: a reading Windows refuses keeps the one in the report.
+        try { Inspect(i, summary.Checks.Any(e => e.Module == "Fast Startup" && e.Detail.Contains("policy", StringComparison.Ordinal))); }
+        catch (Exception ex) when (Queries.Expected(ex)) { return summary; }
+        return Merge(summary, i.Checks);
+    }
+    // Other readings share these module names (power capabilities under Sleep), so only these sources are replaced,
+    // and only where a new reading came in: one Windows did not give keeps its value from the report.
+    internal static Summary Merge(Summary summary, IEnumerable<Evidence> readings)
+    {
+        static bool Mine(Evidence e) => e.Source is "Power plan" or "powercfg /a and registry";
+        var fresh = readings.Where(Mine).ToList();
+        var modules = fresh.Select(e => e.Module).ToHashSet(StringComparer.Ordinal);
+        return summary with { Checks = summary.Checks.Where(e => !(Mine(e) && modules.Contains(e.Module))).Concat(fresh).ToList() };
     }
     internal static string ActivePlan() => Active().ToString("D");
     internal static string Timeout(bool ac) => Read(Active(), ac).ToString();

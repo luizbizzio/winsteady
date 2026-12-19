@@ -73,7 +73,7 @@ public partial class MainWindow
             coverage = Health.Healthy;
         // An operation that stopped or failed is not a health reading, but it still needs a look.
         var stopped = (operationHistory ?? summary?.History ?? []).OrderByDescending(r => r.Started)
-            .GroupBy(r => r.Action.Job).Select(g => g.First()).Where(r => r.Status is Outcome.Interrupted or Outcome.Failed)
+            .GroupBy(r => r.Action.Job).Select(g => g.First()).Where(r => r.Status is Outcome.Interrupted or Outcome.Failed && !Retried(r))
             .OrderByDescending(r => r.Started).FirstOrDefault();
 
         var (headline, explanation) = coverage switch
@@ -320,6 +320,10 @@ public partial class MainWindow
         Add(RowGroup(drive == null ? [upcoming] : new UIElement[] { drive, upcoming }));
     }
 
+    // A step cut off by a shutdown, or a Windows service that did not answer, says nothing about the PC and is tried
+    // again on its own. It stays in History but does not take over the overview.
+    static bool Retried(Result r) => r.Status == Outcome.Failed && r.Health == Health.Unknown &&
+        r.Detail is "Did not finish. The PC restarted or the task stopped. It is tried again later." or "Windows did not answer in time.";
     static string Stopped(Result r) => Loc.T(r.Status == Outcome.Failed ? "{0} failed" : "{0} did not finish", Loc.T(Presentation.JobLabel(r.Action.Job)));
 
     // A whole row that opens another page, marked by a chevron at its end.
@@ -562,7 +566,7 @@ public partial class MainWindow
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             text.Children.Add(Text("Never run during this period"));
             text.Children.Add(Text("Local time. It can cross midnight.", 12, "Muted", margin: new Thickness(0, 2, 0, 0)));
-            // WinSteady tries at the daily time and again for some hours. A period that covers all of them stops the automatic run.
+            // WinSteady tries at the daily time and again every 2 hours all day. A period that covers all of them stops the automatic run.
             var blockWarning = Text("", 12, "WarnInk", margin: new Thickness(0, 2, 0, 0));
             void ShowBlockWarning()
             {
@@ -1373,8 +1377,11 @@ public partial class MainWindow
                 if (!IsVisible) return;
                 bool started = false;
                 try { await WinGetUpdate.StartAsync(offer, () => IsVisible && !IsBusy && pendingUpdate == offer, CancellationToken.None); started = true; }
-                catch (InvalidOperationException) { } // Not in the WinGet catalog yet, or not verified: never forced.
+                // Not in the WinGet catalog yet, not verified, or WinGet too slow or unreachable: never forced, and the other ways still apply.
+                catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.Net.Http.HttpRequestException or System.ComponentModel.Win32Exception) { }
                 if (started) { ExitApp(); return; }
+                // The window closed or another update was chosen meanwhile.
+                if (!IsVisible || IsBusy || pendingUpdate != offer) return;
             }
             if (backend.Installed && Updater.PublisherConfigured)
             {

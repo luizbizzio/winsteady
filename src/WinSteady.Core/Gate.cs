@@ -12,8 +12,8 @@ public static class Gate
         return null;
     }
 
-    // The daily task tries at the maintenance time and again every 2 hours for 8 hours (see Tasks.cs).
-    public static readonly int[] AttemptHours = [0, 2, 4, 6, 8];
+    // The daily task tries at the maintenance time and again every 2 hours until the next day's (see Tasks.cs).
+    public static readonly int[] AttemptHours = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22];
     // True when the blocked period covers every try of the day, so the automatic run would never happen.
     public static bool BlocksEveryAttempt(Settings cfg) =>
         cfg.BlockWindow && AttemptHours.All(h => Inside(cfg.BlockedStart, cfg.BlockedEnd, cfg.Maintenance.AddHours(h)));

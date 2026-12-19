@@ -42,6 +42,24 @@ public class Cycles : IPreflight, IJournal, IExecutor
 
     Cycle Engine() => new(Old, h, TimeProvider.System, this, this, this);
     void Recent(Job j) => h.Record(new(new(j), Outcome.Completed, Health.Healthy, "") { Ended = DateTimeOffset.UtcNow.AddDays(-2) }, TimeZoneInfo.Local, new());
+    // A restart owed by an earlier repair holds the repairs, not cleanup or the rest.
+    [Fact]
+    public void PendingRestartStillRunsLightJobs()
+    {
+        h.Record(new(new(Job.ComponentCleanup), Outcome.PendingRestart, Health.Unknown, "", Reboot: true) { Started = DateTimeOffset.UtcNow.AddHours(-2), Ended = DateTimeOffset.UtcNow.AddHours(-1) }, TimeZoneInfo.Local, new());
+        Engine().Run(new());
+        Assert.Equal([Job.Cleanup], calls);
+    }
+    // Running one light job by hand is not refused because a repair waits for a restart.
+    [Fact]
+    public void PendingRestartStillAllowsALightJobByHand()
+    {
+        h.Record(new(new(Job.ComponentCleanup), Outcome.PendingRestart, Health.Unknown, "", Reboot: true) { Started = DateTimeOffset.UtcNow.AddHours(-2), Ended = DateTimeOffset.UtcNow.AddHours(-1) }, TimeZoneInfo.Local, new());
+        Engine().Run(new(), single: new(Job.DefenderScan, Manual: true, Approved: true));
+        Assert.Equal([Job.DefenderScan], calls);
+        var held = Engine().Run(new(), single: new(Job.Sfc, Manual: true, Approved: true));
+        Assert.Equal(Outcome.Deferred, Assert.Single(held).Status);
+    }
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
@@ -61,24 +79,48 @@ public class Cycles : IPreflight, IJournal, IExecutor
     [Theory]
     [InlineData(0)]
     [InlineData(3)]
-    public void ExhaustedRetryDoesNotRunEvenAfterNewCorruptionEvidence(int limit)
+    public void ExhaustedRetryWaitsItsIntervalEvenAfterNewCorruptionEvidence(int limit)
     {
         var config = Old with { RetryLimit = limit };
         var now = DateTimeOffset.UtcNow;
         var job = new Request(Job.RestoreHealth);
         for (int i = 0; i <= limit; i++)
         {
-            var at = now.AddDays(-20 + i);
+            var at = now.AddHours(-limit - 1 + i);
             h.Record(new(job, Outcome.Failed, Health.Unknown, "") { Started = at, Ended = at }, TimeZoneInfo.Utc, config);
         }
         var stamp = h.Get(job);
         Assert.Null(stamp.Retry);
-        stamp.Retry = now.AddDays(-1); // Old v1 history may still contain the former daily retry.
-        Assert.False(Calendar.Due(stamp, true, now.AddDays(90), TimeZoneInfo.Utc, config));
+        Assert.True(Calendar.AutomaticHold(stamp, config, now.AddDays(6)));
+        Assert.False(Calendar.AutomaticHold(stamp, config, now.AddDays(7)));
         scan = Health.Warning;
         new Cycle(config, h, TimeProvider.System, this, this, this).Run(new());
         Assert.Contains(Job.ScanHealth, calls);
         Assert.DoesNotContain(Job.RestoreHealth, calls);
+    }
+
+    // A passing problem must not stop maintenance for good: after its interval the job gets one more try.
+    [Fact]
+    public void ExhaustedJobTriesAgainAfterItsInterval()
+    {
+        var config = Old with { RetrimDays = 3 };
+        var now = DateTimeOffset.UtcNow;
+        var job = new Request(Job.Retrim, SafetyTests.Os.Id);
+        for (int i = 0; i <= config.RetryLimit; i++)
+        {
+            var at = now.AddDays(-4).AddHours(i);
+            h.Record(new(job, Outcome.Failed, Health.Unknown, "") { Started = at, Ended = at }, TimeZoneInfo.Utc, config);
+        }
+        var stamp = h.Get(job);
+        Assert.True(Calendar.Due(stamp, 3, now, TimeZoneInfo.Utc, config));
+        Assert.False(Calendar.Due(stamp, 3, now.AddDays(-1.5), TimeZoneInfo.Utc, config));
+        // A failed extra try waits a full interval again.
+        h.Record(new(job, Outcome.Failed, Health.Unknown, "") { Started = now, Ended = now }, TimeZoneInfo.Utc, config);
+        Assert.False(Calendar.Due(h.Get(job), 3, now.AddDays(2), TimeZoneInfo.Utc, config));
+        Assert.True(Calendar.Due(h.Get(job), 3, now.AddDays(3), TimeZoneInfo.Utc, config));
+        // Interrupted work still waits for review.
+        h.Record(new(job, Outcome.Interrupted, Health.Unknown, "") { Started = now, Ended = now }, TimeZoneInfo.Utc, config);
+        Assert.False(Calendar.Due(h.Get(job), 3, now.AddDays(30), TimeZoneInfo.Utc, config));
     }
 
     [Fact]
@@ -223,6 +265,13 @@ public class Cycles : IPreflight, IJournal, IExecutor
         Assert.Throws<InvalidDataException>(() => Tasks.Definition("untrusted.exe", false, new()));
     }
     [Fact] public void UnknownCode() => Assert.Equal(Health.Unknown, IntegrityResults.Check(new(Job.CheckDisk), 91).Health);
+    [Fact]
+    public void CheckDiskExitCodes()
+    {
+        Assert.True(IntegrityResults.Check(new(Job.CheckDisk), 2).Success);
+        Assert.Equal(Health.Healthy, IntegrityResults.Check(new(Job.CheckDisk), 2).Health);
+        Assert.Equal(Outcome.Failed, IntegrityResults.Check(new(Job.CheckDisk), 3).Status);
+    }
     [Fact]
     public void Clock()
     {

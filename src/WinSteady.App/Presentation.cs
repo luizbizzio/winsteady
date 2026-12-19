@@ -263,7 +263,7 @@ internal static class Presentation
         "OnlyOnAc" => "When off, only the Windows component scan and Defender quick scan can run on battery. Repairs and cleanup still require AC power.",
         "BlockWindow" => "The automatic run is skipped between these times.",
         "BlockedStart" or "BlockedEnd" => "Local time. The period can cross midnight.",
-        "RetryLimit" => "How many times something that failed is tried again. 0: never.",
+        "RetryLimit" => "How many times something that failed is tried again within hours. After that, it waits for its usual interval.",
         "WarningGiB" => "Warns when a drive has less free space than this.",
         "CriticalGiB" => "Shows a problem below this. Keep it under the warning.",
         "WarningPercent" => "The same warning, as a share of the drive.",

@@ -38,6 +38,18 @@ internal static class Queries
         catch (Exception ex) when (Expected(ex))
         { i.Add(module, "machine", Health.Unknown, "Windows", $"Unavailable (0x{ex.HResult:X8}).", "Check permissions or provider availability."); }
     }
+    // Runs a call that may never return on its own thread. Past the limit it is left behind (it ends with the process)
+    // and a TimeoutException is thrown. The call must only build its own result, never touch shared state.
+    internal static T Within<T>(TimeSpan limit, Func<T> call)
+    {
+        T? result = default;
+        Exception? failure = null;
+        var thread = new Thread(() => { try { result = call(); } catch (Exception e) { failure = e; } }) { IsBackground = true };
+        thread.Start();
+        if (!thread.Join(limit)) throw new TimeoutException("Windows did not answer in time.");
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+        return result!;
+    }
     internal static void Com(string progId, Action<dynamic> action)
     {
         var obj = Activator.CreateInstance(Type.GetTypeFromProgID(progId, true)!)!;
@@ -50,4 +62,7 @@ internal static partial class Power
     internal static partial int GetSystemPowerStatus(out Status status);
     [StructLayout(LayoutKind.Sequential)]
     internal struct Status { public byte Line, Battery, Percent, Saver; public int Seconds, Full; }
+    // Some desktops and virtual machines report the power line as unknown (255). With no battery at all (flag 128),
+    // the PC can only be running on mains, so it is not held as if it might be on battery.
+    internal static bool? OnMains(Status s) => s.Line switch { 0 => false, 1 => true, _ => s.Battery == 128 ? true : null };
 }

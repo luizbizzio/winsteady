@@ -8,7 +8,7 @@ using WinSteady.Core;
 namespace WinSteady.Windows;
 
 public enum Category { UserTemp, WindowsTemp, Logs, Thumbnails, Shader, Delivery, ErrorReports, RecycleBin }
-public record CleanupSummary(Category Category, long Candidates, long Estimated, long Removed, long? Reclaimed, int Skipped, string Detail);
+public record CleanupSummary(Category Category, long Candidates, long Estimated, long Removed, long? Reclaimed, int Skipped, string Detail, bool Checked = true);
 public static partial class Cleanup
 {
     internal static string MachineData => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "WinSteady");
@@ -101,6 +101,14 @@ public static partial class Cleanup
 
     public static CleanupSummary Preview(Category category, Settings cfg) => Inspect(category, cfg, false);
 
+    // A folder that cannot be verified is left alone, and the other folders and the update cache are still cleaned.
+    // It is no problem with the PC, so the weekly cleanup ends without a failure.
+    internal static CleanupSummary Part(Category category, Settings cfg)
+    {
+        try { return Inspect(category, cfg, true); }
+        catch (IOException) { return new(category, 0, 0, 0, 0, 0, "", Checked: false); }
+    }
+
     internal const string ReceiptFile = "user-cleanup.json";
     internal static Result Summarize(Request r, int cacheExit, params CleanupSummary[] categories)
     {
@@ -108,13 +116,15 @@ public static partial class Cleanup
         string freed = bytes >= 1L << 30 ? $" ({bytes / (double)(1L << 30):0.0} GB)" : bytes >= 1L << 20 ? $" ({bytes >> 20} MB)" : "";
         string said = removed == 0 ? "Nothing old to remove." : $"Removed {removed} old {(removed == 1 ? "file" : "files")}{freed}.";
         // A partial sweep must not produce a success stamp or authorize another deletion.
-        bool incomplete = categories.Any(c => c.Candidates != c.Removed);
-        if (incomplete || cacheExit != 0)
+        bool incomplete = categories.Any(c => c.Candidates != c.Removed), unverified = categories.Any(c => !c.Checked);
+        if (incomplete || unverified || cacheExit != 0)
         {
             string detail = removed == 0 ? "No files were removed." : said;
             if (incomplete) detail += " Some eligible files could not be removed.";
+            if (unverified) detail += " Some folders could not be checked, so nothing in them was removed.";
             if (cacheExit != 0) detail += " The update sharing cache could not be cleared.";
-            return new(r, Outcome.Inconclusive, Health.Warning, detail, cacheExit == 0 ? null : cacheExit);
+            // A file still in use is skipped, not a problem with the PC, so only a failed cache command is a warning.
+            return new(r, Outcome.Inconclusive, cacheExit != 0 ? Health.Warning : Health.NotApplicable, detail, cacheExit == 0 ? null : cacheExit);
         }
         return new(r, Outcome.Completed, Health.NotApplicable, said);
     }
@@ -126,7 +136,7 @@ public static partial class Cleanup
     internal static Receipt? Authorize(Result result, Guid? request, Settings cfg, Inventory inventory, History history, DateTimeOffset now)
     {
         if (result.Action.Job != Job.Cleanup || !result.Success || result.Ended is not { } end || end > inventory.Captured ||
-            result.Action.Manual != request.HasValue || history.Offline.Count != 0 || history.Outstanding().Any() ||
+            result.Action.Manual != request.HasValue || history.Offline.Count != 0 || history.Outstanding().Any() || inventory.Servicing != false ||
             Policy.Decide(result.Action, inventory.For(result.Action, cfg, now)).Permit != Permit.Allow) return null;
         return new(result.Id, request, inventory.Captured, cfg);
     }
@@ -154,7 +164,7 @@ public static partial class Cleanup
         var store = new SecureStore(Install.Public);
         var receipt = store.Read<Receipt>(ReceiptFile);
         bool Allowed() => MaySweep(receipt, Shared.Read(), request, previous, DateTimeOffset.UtcNow, TimeZoneInfo.Local,
-            Power.GetSystemPowerStatus(out var power) != 0 && power.Line == 1) && Running.Read() == null;
+            Power.GetSystemPowerStatus(out var power) != 0 && Power.OnMains(power) == true) && Running.Read() == null;
         if (!Allowed() || ServicingActivity.Busy() || store.Read<Receipt>(ReceiptFile) != receipt || !Allowed()) return null;
         return Inspect(Category.UserTemp, receipt.Settings, true);
 #else

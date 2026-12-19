@@ -33,6 +33,37 @@ public static partial class Recovery
         }
         catch (XmlException) { return null; }
     }
+    // reagentc prints its status in the language of Windows. Its own configuration file does not change with it.
+    // The file can only confirm Windows RE is on: a missing or unclear entry stays unknown, never "off".
+    public static bool? ReAgentEnabled(string input)
+    {
+        try
+        {
+            if (input.Length > 65536) return null;
+            using var r = XmlReader.Create(new StringReader(input), new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+                MaxCharactersInDocument = 65536
+            });
+            string? state = null, path = null, guid = null;
+            int states = 0, locations = 0;
+            while (r.Read())
+            {
+                if (r.NodeType != XmlNodeType.Element || r.Depth != 1) continue;
+                if (r.Name == "InstallState") { states++; state = r.GetAttribute("state"); }
+                if (r.Name == "WinreLocation") { locations++; path = r.GetAttribute("path"); guid = r.GetAttribute("guid"); }
+            }
+            return states == 1 && locations == 1 && state == "1" && !string.IsNullOrWhiteSpace(path) &&
+                Guid.TryParse(guid, out var id) && id != Guid.Empty ? true : null;
+        }
+        catch (XmlException) { return null; }
+    }
+    static bool? ReAgentFile()
+    {
+        try { return ReAgentEnabled(File.ReadAllText(Path.Combine(Environment.SystemDirectory, "Recovery", "ReAgent.xml"))); }
+        catch (Exception e) when (Expected(e)) { return null; }
+    }
     public static int? Retention(double design, double full) => design > 0 && full > 0 && full <= design * 1.2 && double.IsFinite(design)
         ? (int)Math.Round(full / design * 100) : null;
     public static bool Created(IEnumerable<uint> before, IEnumerable<uint> after, uint requested) =>
@@ -110,7 +141,7 @@ public static partial class Recovery
         Try(i, "WinRE", () =>
         {
             var result = Native.Run(Tool.Reagentc, "/info");
-            bool? enabled = WindowsReStatus(result);
+            bool? enabled = WindowsReStatus(result) ?? ReAgentFile();
             i.Add("WinRE", "machine", enabled switch { true => Health.Healthy, false => Health.Warning, _ => Health.Unknown }, "REAgentC",
                 enabled switch { true => "Enabled, location reported", false => "Reported disabled", _ => "Verify Windows RE status in Recovery settings." });
         });

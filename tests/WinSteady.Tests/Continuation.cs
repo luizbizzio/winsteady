@@ -80,6 +80,19 @@ public class Continuation
         Assert.Null(h.Get(job).Success);
         Assert.True(Calendar.Due(h.Get(job), true, now.AddHours(2), TimeZoneInfo.Local, new()));
     }
+    // After a full boot an interrupted tool is not running, so the step no longer holds the repairs.
+    [Fact]
+    public void BootClearsAnInterruptedStep()
+    {
+        var now = DateTimeOffset.UtcNow;
+        History h = new();
+        Request job = new(Job.ScanHealth);
+        h.Record(new(job, Outcome.Interrupted, Health.Unknown, "lost") { Started = now, Ended = now }, TimeZoneInfo.Local, new());
+        Assert.NotEmpty(h.Outstanding());
+        h.ConfirmBoot(now.AddHours(1), now.AddHours(2));
+        Assert.Empty(h.Outstanding());
+        Assert.True(Calendar.Due(h.Get(job), true, now.AddHours(2), TimeZoneInfo.Local, new()));
+    }
     [Fact]
     public void FullBootAloneDoesNotClearPendingOfflineCheck()
     {
@@ -99,6 +112,11 @@ public class Continuation
         Assert.False(Offline.HasMatchingBootReport(target, [$"Checking file system on {target.Id}\nCheck cancelled."]));
         Assert.False(Offline.HasMatchingBootReport(target, [$"Checking file system on {target.Id}\nChecking file system on C:\n{complete}"]));
         Assert.True(Offline.HasMatchingBootReport(target, [$"Checking file system on {target.Id.ToUpperInvariant()}\n{complete}"]));
+        // A report in another language counts when it names this volume, by its verified letter or its volume name.
+        Assert.True(Offline.HasMatchingBootReport(target, [$"Verificando sistema de arquivos em {target.Letter}\nO Windows verificou o sistema de arquivos."], target.Letter));
+        Assert.True(Offline.HasMatchingBootReport(target, [$"Verificando sistema de arquivos em {target.Id}\nConcluído."]));
+        Assert.False(Offline.HasMatchingBootReport(target, [$"Verificando sistema de arquivos em {target.Letter}\nConcluído."]));
+        Assert.False(Offline.HasMatchingBootReport(target, ["Verificando sistema de arquivos em C:\nConcluído."], target.Letter));
     }
     [Fact]
     public void VolumeIdentity()

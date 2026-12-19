@@ -176,6 +176,30 @@ begin
     RegQueryStringValue(HKLM,'Software\WinSteady','ManifestHash',OldHash) and VerifyFiles(OldHash);
   OldCli := Digest;
 end;
+// This installation's own record, whatever state its files are in. Used only to decide whether setup may repair or
+// remove it, never to run anything from it.
+function OurRecord(): Boolean;
+var Owner: String;
+begin
+  Result := RegQueryStringValue(HKLM,'Software\WinSteady','Owner',Owner) and (Owner='BB6FB310-F5DE-458C-A395-4EA003BBF348');
+end;
+// The installation is ours but a file no longer matches (an antivirus quarantine, a disk error). Its program is not run,
+// since it cannot be trusted, but setup may put verified files over it or remove it.
+function Damaged(): Boolean;
+begin
+  Result := (CompareText(ExpandConstant('{app}'),ExpandConstant('{autopf}\WinSteady'))=0) and
+    PlainPath(ExpandConstant('{app}')) and OurRecord() and not OwnsInstallation();
+end;
+// No maintenance is running: its lock is free, or it was never created. A journal left by a step cut off by a shutdown
+// does not count here: the old program cannot be run to settle it, and the new one settles it once installed.
+function Quiet(): Boolean;
+var Lock: String;
+begin
+  Lock := ExpandConstant('{commonappdata}\WinSteady\Machine\execution.lock');
+  if not FileExists(Lock) then begin Result := True; exit; end;
+  if (HeldLock=0) or (HeldLock=-1) then HeldLock := CreateFileW(Lock, $80000000, 0, 0, 3, $00200000, 0);
+  Result := (HeldLock<>-1) and (HeldLock<>0);
+end;
 // Setup removes both hashes when initialization fails. Such a copy can be installed over or removed.
 function Incomplete(): Boolean;
 var Owner: String;
@@ -185,6 +209,16 @@ begin
     (Owner='BB6FB310-F5DE-458C-A395-4EA003BBF348') and
     not RegValueExists(HKLM,'Software\WinSteady','CliHash') and
     not RegValueExists(HKLM,'Software\WinSteady','ManifestHash');
+end;
+procedure RemoveTasks();
+var Code: Integer;
+    Name: String;
+    I: Integer;
+begin
+  for I := 0 to 2 do begin
+    case I of 0: Name := 'Maintenance'; 1: Name := 'RestartEvaluation'; else Name := 'Apply'; end;
+    Exec(ExpandConstant('{sys}\schtasks.exe'),'/Delete /TN "\WinSteady\'+Name+'" /F','',SW_HIDE,ewWaitUntilTerminated,Code);
+  end;
 end;
 function Lifecycle(Args: String): Boolean;
 var Code: Integer;
@@ -210,11 +244,18 @@ begin
   if CompareText(ExpandConstant('{app}'),ExpandConstant('{autopf}\WinSteady'))<>0 then
     Result := 'WinSteady requires the protected default installation path.'
   else if DirExists(ExpandConstant('{app}')) and not Incomplete() then begin
-    if not OwnsInstallation() then Result := 'Existing objects do not match this installation.'
-    else if not Lifecycle('lifecycle upgrade') or not HoldLock() then Result := 'WinSteady may be running maintenance. Wait for it to finish and run setup again.';
-  end else if not Incomplete() and (RegKeyExists(HKLM,'Software\WinSteady') or
+    if OwnsInstallation() then begin
+      if not Lifecycle('lifecycle upgrade') or not HoldLock() then Result := 'WinSteady may be running maintenance. Wait for it to finish and run setup again.';
+    end else if Damaged() then begin
+      // Verified files go over the damaged ones. The new program then registers the tasks again.
+      if not Quiet() then Result := 'WinSteady may be running maintenance. Wait for it to finish and run setup again.';
+    end else Result := 'Existing objects do not match this installation.';
+  end else if not PlainPath(ExpandConstant('{autopf}')) then
+    Result := 'Unrelated or damaged installation record or shortcut.'
+  // The folder was deleted by hand but this installation's record remains: install again over it.
+  else if not Incomplete() and not OurRecord() and (RegKeyExists(HKLM,'Software\WinSteady') or
     RegKeyExists(HKLM,'Software\Microsoft\Windows\CurrentVersion\Uninstall\{BB6FB310-F5DE-458C-A395-4EA003BBF348}_is1') or
-    (WinAttributes(ExpandConstant('{app}'))<>-1) or not PlainPath(ExpandConstant('{autopf}')) or
+    (WinAttributes(ExpandConstant('{app}'))<>-1) or
     (WinAttributes(ExpandConstant('{autoprograms}\WinSteady.lnk'))<>-1)) then
     Result := 'Unrelated or damaged installation record or shortcut.';
   if (Result='') and DirExists(ExpandConstant('{app}')) then CloseDashboard();
@@ -254,7 +295,11 @@ procedure CurUninstallStepChanged(Step:TUninstallStep);
 begin
   // InitializeUninstall runs before the user answers the confirmation dialog.
   if Step=usUninstall then begin
-    if not Incomplete() and not (OwnsInstallation() and Lifecycle('lifecycle uninstall') and HoldLock()) then
+    if Damaged() then begin
+      // Its program cannot be trusted, so its tasks are removed with the Windows tool instead.
+      if not Quiet() then RaiseException('WinSteady cannot be removed right now. Wait for maintenance to finish and try again.');
+      RemoveTasks();
+    end else if not Incomplete() and not (OwnsInstallation() and Lifecycle('lifecycle uninstall') and HoldLock()) then
       RaiseException('WinSteady cannot be removed right now. Wait for maintenance to finish and try again.');
     CloseDashboard();
   end;

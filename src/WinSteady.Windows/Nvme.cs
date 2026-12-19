@@ -42,11 +42,15 @@ internal static partial class Protection
             var n = Counter(offset);
             if (n <= 9007199254740991UL) values[name] = (double)n;
         }
-        bool risk = Byte(0) != 0 || Counter(160) > 0 || Byte(3) < Byte(4) && Byte(4) <= 100;
-        var health = risk ? Health.Critical : kelvin is 0 or 65535 || Byte(3) > 100 || Byte(4) > 100 ? Health.Unknown : Byte(5) >= 100 ? Health.Warning : Health.Healthy;
+        // The temperature bit (1) clears when the drive cools, and media errors are a lifetime count: an old error would
+        // otherwise hold maintenance for the life of the drive. Both are warnings; new media errors are critical (see Trend).
+        bool risk = (Byte(0) & ~0x02) != 0 || Byte(3) < Byte(4) && Byte(4) <= 100;
+        bool past = (Byte(0) & 0x02) != 0 || Counter(160) > 0;
+        var health = risk ? Health.Critical : kelvin is 0 or 65535 || Byte(3) > 100 || Byte(4) > 100 ? Health.Unknown : past || Byte(5) >= 100 ? Health.Warning : Health.Healthy;
         return new("SMART", key, health, "NVMe log 02",
             string.Join(" · ", values.Select(x => $"{x.Key} {x.Value}")), time, "Controller SMART log, temperature in °C, cumulative counters",
-            risk ? "Back up immediately. Review NVMe warnings and cumulative media errors." : "Vendor endurance is an estimate, not a health score.", values);
+            risk ? "Back up immediately. Review NVMe warnings and cumulative media errors." :
+            past ? "Check recent storage telemetry and back up important data." : "Vendor endurance is an estimate, not a health score.", values);
     }
     internal static void Nvme(Inventory i, string number, string key)
     {

@@ -89,18 +89,24 @@ internal sealed partial class Sessions(Settings config, History? state = null, S
 
     internal static void Notify(Inventory i, History h, Settings cfg, IReadOnlyList<Result> results)
     {
-        bool critical = i.Checks.Any(e => e.Health == Health.Critical);
-        bool warning = i.Checks.Any(e => e.Health == Health.Warning);
-        bool completion = !critical && !warning && ShouldNotifyCompletion(cfg, results);
-        if (!critical && !warning && !completion) return;
+        var safety = i.For(new(Job.Cleanup), cfg, i.Captured);
+        var kind = NoticeKind(safety.CriticalDisk || safety.HardwareRisk, i.Checks, cfg, results);
+        if (kind == null) return;
         foreach (var user in Users() ?? [])
         {
             if (user.Locked || !user.Active) continue;
-            string key = (critical ? "storage-" : warning ? "attention-" : "completion-") + user.Identity;
-            if (Messages.Due(h, key, i.Captured, critical) && (completion ? Messages.ReportCompletion(user.Id) : Messages.Warn(user.Id, critical)))
+            string key = kind + user.Identity;
+            bool critical = kind == "storage-";
+            if (Messages.Due(h, key, i.Captured, critical) && (critical ? Messages.Warn(user.Id) : Messages.ReportCompletion(user.Id)))
                 h.Notices[key] = i.Captured;
         }
     }
+    // The message is a window that can take focus from a full-screen game and says to back up now, so only a finding that
+    // risks data opens it: a failing disk Windows runs from, or a fatal hardware error near a crash. Low free space, a full
+    // USB stick or a worn battery show on the tray icon and in the window instead.
+    internal static string? NoticeKind(bool dataRisk, IEnumerable<Evidence> checks, Settings cfg, IReadOnlyList<Result> results) =>
+        dataRisk ? "storage-" :
+        !checks.Any(e => e.Health is Health.Warning or Health.Critical) && ShouldNotifyCompletion(cfg, results) ? "completion-" : null;
     internal static (string Id, TimeSpan? Elapsed) Boot(DateTimeOffset now)
     {
         using var r = new EventLogReader(new EventLogQuery("System", PathType.LogName,
@@ -129,10 +135,35 @@ internal sealed partial class Sessions(Settings config, History? state = null, S
     {
         if (response.Exit != 0 || !response.Complete) return null;
         var lines = response.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        // Windows writes this list in its own language ("None." can be "Nenhum."), so it is read by its shape: six
+        // headings in a fixed order, each followed by one line saying there is nothing, or by requests that each start
+        // with their kind in brackets.
         string[] fields = ["DISPLAY:", "SYSTEM:", "AWAYMODE:", "EXECUTION:", "PERFBOOST:", "ACTIVELOCKSCREEN:"];
-        if (lines.Length != fields.Length * 2 || !fields.SequenceEqual(lines.Where((_, i) => i % 2 == 0), StringComparer.OrdinalIgnoreCase))
-            return null;
-        return lines.Where((_, i) => i % 2 != 0).Any(value => value != "None.");
+        bool Heading(string line) => !line.StartsWith('[') && (line.EndsWith(':') || line.EndsWith('\uFF1A'));
+        int at = 0, sections = 0;
+        bool busy = false;
+        while (at < lines.Length)
+        {
+            if (!Heading(lines[at])) return null;
+            // A known English heading must be in its place, so a list out of order is not trusted.
+            if (fields.Contains(lines[at], StringComparer.OrdinalIgnoreCase) &&
+                (sections >= fields.Length || !lines[at].Equals(fields[sections], StringComparison.OrdinalIgnoreCase)))
+                return null;
+            at++; sections++;
+            int start = at;
+            while (at < lines.Length && !Heading(lines[at])) at++;
+            var content = lines[start..at];
+            if (content.Length == 0) return null;
+            if (!content[0].StartsWith('['))
+            {
+                if (content.Length != 1) return null;
+                continue;
+            }
+            // A driver request (an audio stream held open by a voice or game app, a legacy kernel caller) can stay
+            // open all day, so it would hold an automatic restart for good. Requests from programs and services count.
+            busy |= content.Any(l => l.StartsWith('[') && !l.StartsWith("[DRIVER]", StringComparison.OrdinalIgnoreCase));
+        }
+        return sections == fields.Length ? busy : null;
     }
 
     public RestartFacts Read()

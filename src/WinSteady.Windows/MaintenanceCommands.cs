@@ -80,13 +80,19 @@ public static class MaintenanceCommands
                 var store = Install.OpenStore();
                 using (var guard = store.Acquire())
                 {
-                    store.Read<Settings>("settings.json").Validate();
+                    var settings = store.Read<Settings>("settings.json");
+                    settings.Validate();
+                    // A step cut off by a shutdown, with its tool gone, becomes a failure to retry, as at the next scheduled run.
+                    if (!ServicingActivity.LeftBehind())
+                        try { if (store.Abandon(settings, DateTimeOffset.UtcNow) is { } abandoned) store.Log(abandoned); }
+                        catch (InvalidDataException) { }
+                    // Reading the history confirms no step is running (its journal would make this throw). A job waiting
+                    // for a restart is not touched by replacing the program files, so an update goes ahead: refusing it
+                    // would block every update while Windows waits for a restart, which can last weeks.
                     var state = store.Load();
-                    if (a[1] == "upgrade" && state.Outstanding().Any())
-                        return Print("Reconcile outstanding operations before changing the installation.", 5);
                     if (a[1] == "uninstall")
                     {
-                        if (state.Outstanding().Any() && ServicingActivity.Busy())
+                        if (state.Outstanding().Any() && ServicingActivity.LeftBehind())
                             return Print("Wait for active or unverified servicing.", 5);
                         Install.RemoveTasks(store);
                     }

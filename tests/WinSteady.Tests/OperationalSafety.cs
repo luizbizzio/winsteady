@@ -46,6 +46,54 @@ public class OperationalSafety : IPreflight, IExecutor, IJournal
         Assert.False(Tasks.Matches(xml, new(7, 46)));
         Assert.False(Tasks.Matches(xml.Replace("PT2H", "PT1H"), time));
         Assert.False(Tasks.Matches(xml.Replace("<CalendarTrigger>", "<CalendarTrigger><Enabled>false</Enabled>"), time));
+        // Maintenance repeats all day; the restart check keeps its 8-hour window.
+        Assert.False(Tasks.Matches(xml.Replace("PT22H", "PT8H"), time));
+        var restart = Tasks.Definition(@"C:\Program Files\WinSteady\cli\WinSteady.Cli.exe", true, time);
+        Assert.True(Tasks.Matches(restart, time, restart: true));
+        Assert.False(Tasks.Matches(restart, time));
+    }
+    // A Windows call that never answers is given up on instead of keeping the scheduled task running for good.
+    [Fact]
+    public void CallThatNeverAnswersTimesOut()
+    {
+        Assert.Equal(3, Queries.Within(TimeSpan.FromSeconds(5), () => 3));
+        Assert.Throws<TimeoutException>(() => Queries.Within(TimeSpan.FromMilliseconds(200), () => { Thread.Sleep(5000); return 1; }));
+        Assert.Throws<InvalidOperationException>(() => Queries.Within<int>(TimeSpan.FromSeconds(5), () => throw new InvalidOperationException()));
+    }
+    // A step that is safe to cut short is ended at its limit instead of holding the scheduled task.
+    [Fact]
+    public void LimitedRunIsEndedAtItsLimit()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var output = Native.RunWithin(Tool.PowerShell, TimeSpan.FromSeconds(2), "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 60");
+        Assert.Equal(-1, output.Exit);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30));
+        Assert.Equal(0, Native.RunWithin(Tool.PowerShell, TimeSpan.FromSeconds(60), "-NoProfile", "-NonInteractive", "-Command", "exit 0").Exit);
+    }
+    // Keeping the PC awake starts and ends with maintenance, and ending it never waits long.
+    [Fact]
+    public void KeepingAwakeEndsPromptly()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        using (Awake.Start()) Thread.Sleep(100);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5));
+    }
+    [Fact]
+    public void UnknownPowerLineWithNoBatteryIsMains()
+    {
+        Assert.True(Power.OnMains(new() { Line = 255, Battery = 128 }));
+        Assert.Null(Power.OnMains(new() { Line = 255, Battery = 8 }));
+        Assert.False(Power.OnMains(new() { Line = 0, Battery = 128 }));
+        Assert.True(Power.OnMains(new() { Line = 1, Battery = 1 }));
+    }
+    [Fact]
+    public void MaintenanceDayStartsAtTheMaintenanceTime()
+    {
+        var zone = TimeZoneInfo.Utc;
+        DateOnly Day(int d, int h) => WinSteady.Core.Calendar.MaintenanceDay(new DateTimeOffset(2026, 12, d, h, 0, 0, TimeSpan.Zero), zone, new(3, 0));
+        Assert.Equal(Day(18, 5), Day(19, 1));
+        Assert.NotEqual(Day(19, 1), Day(19, 3));
+        Assert.Equal(Day(19, 3), Day(19, 23));
     }
 
     [Fact]
@@ -139,6 +187,9 @@ public class OperationalSafety : IPreflight, IExecutor, IJournal
         Assert.Equal(id, DefenderScan.ParseId($"<Event xmlns='urn:test'><EventData><Data Name='Scan ID'>{{{id}}}</Data></EventData></Event>"));
         Assert.Null(DefenderScan.ParseId("<Event/>"));
         Assert.Equal(Outcome.Inconclusive, DefenderScan.Classify(action, 0, []).Status);
+        // The wait reached its limit: unverified, even if Defender later logs a finished scan.
+        var id2 = Guid.NewGuid();
+        Assert.Equal(Outcome.Inconclusive, DefenderScan.Classify(action, -1, [new(1000, id2), new(1001, id2)]).Status);
         Assert.False(DefenderScan.Classify(action, 0, [new(1000, id), new(1001, Guid.NewGuid())]).Success);
         Assert.False(DefenderScan.Classify(action, 0, [new(1000, id), new(1002, id), new(1001, id)]).Success);
         Assert.True(DefenderScan.Classify(action, 0, [new(1000, id), new(1001, id)]).Success);
@@ -202,6 +253,17 @@ public class OperationalSafety : IPreflight, IExecutor, IJournal
     }
 
     [Fact]
+    public void DismissedDefenderWarningStaysDismissedAsDefinitionsAge()
+    {
+        // The reading as it comes from a real PC with real-time protection turned off.
+        Evidence today = new("Defender", "machine", Health.Warning, "Defender",
+            "Mode Normal, antivirus True, signature age 0 days, real-time False, on-access False, behavior monitoring False", Now);
+        HashSet<string> hidden = [Dismissals.Key(today)];
+        Assert.True(Dismissals.Hidden(today with { Observed = Now.AddDays(2), Detail = today.Detail.Replace("age 0", "age 2") }, hidden));
+        // Turning other protection on or off is a different issue and shows again.
+        Assert.False(Dismissals.Hidden(today with { Detail = today.Detail.Replace("antivirus True", "antivirus False") }, hidden));
+    }
+    [Fact]
     public void DismissingOneIssueNeverHidesAnother()
     {
         var first = new Evidence("SMART", "one", Health.Warning, "fixture", "wear 81%", Now);
@@ -228,6 +290,22 @@ public class OperationalSafety : IPreflight, IExecutor, IJournal
         Assert.True(Dismissals.Hidden(first with { Target = "local" }, disk));
         Assert.False(Dismissals.Hidden(first with { Target = "two" }, disk));
         Assert.Equal(Health.Warning, first.Health);
+    }
+
+    [Fact]
+    public void PowerReadingWindowsRefusesKeepsTheReportedOne()
+    {
+        var sleep = new Evidence("Sleep", "machine", Health.NotApplicable, "Power plan", "Sleep timeout · AC 1800 s", Now);
+        var caps = new Evidence("Sleep", "machine", Health.NotApplicable, "GetPwrCapabilities", "S3 True", Now);
+        var startup = new Evidence("Fast Startup", "machine", Health.NotApplicable, "powercfg /a and registry", "Fast Startup is on.", Now);
+        var summary = new Summary(Now, [sleep, caps, startup], [], null);
+        // Only Fast Startup came back: the sleep timer and the power capabilities stay as reported.
+        var merged = PowerPlan.Merge(summary, [startup with { Detail = "Fast Startup is off." },
+            new("Sleep", "machine", Health.Unknown, "Windows", "Unavailable (0x80004005).", Now)]);
+        Assert.Contains(sleep, merged.Checks);
+        Assert.Contains(caps, merged.Checks);
+        Assert.Equal("Fast Startup is off.", Assert.Single(merged.Checks, e => e.Module == "Fast Startup").Detail);
+        Assert.DoesNotContain(merged.Checks, e => e.Source == "Windows");
     }
 
     [Fact]

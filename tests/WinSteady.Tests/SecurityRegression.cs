@@ -74,6 +74,34 @@ public class SecurityRegression
         Assert.False(historical.Success);
         Assert.Equal(12, OperationExit.Code([historical]));
     }
+    // A Windows in another language prints the SFC verdict in that language. CBS.log stays English.
+    [Fact]
+    public void LocalizedSfcUsesCleanCbsRecord()
+    {
+        string[] clean = [
+            "2026-12-17 17:56:12, Info CSI 00000352 [SR] Verifying 100 components",
+            "2026-12-17 17:56:12, Info CSI 00000353 [SR] Verify complete",
+            "2026-12-17 17:56:12, Info CSI 00000354 [SR] Repairing 0 components",
+            "2026-12-17 17:56:12, Info CSI 00000356 [SR] Repair complete"];
+        const string german = "Der Windows-Ressourcenschutz hat keine Integritätsverletzungen gefunden.";
+        var inconclusive = IntegrityResults.Sfc(new(Job.Sfc), 0, german);
+        var result = IntegrityResults.FromCbs(inconclusive, 0, german, clean);
+        Assert.True(result.Success);
+        Assert.Equal(Health.Healthy, result.Health);
+        // Anything short of a finished, clean record stays inconclusive.
+        Assert.False(IntegrityResults.FromCbs(inconclusive, 1, german, clean).Success);
+        Assert.False(IntegrityResults.FromCbs(inconclusive, 0, german, clean[..2]).Success);
+        Assert.False(IntegrityResults.FromCbs(inconclusive, 0, german, [.. clean, "x [SR] Repairing 1 components"]).Success);
+        Assert.False(IntegrityResults.FromCbs(inconclusive, 0, german, [.. clean, "x [SR] Cannot repair member file"]).Success);
+        Assert.False(IntegrityResults.FromCbs(inconclusive, 0, german, []).Success);
+        // A repair with every file fixed counts as repaired, as it would in English.
+        string[] fixedFiles = [clean[0], clean[1], "2026-12-17 17:56:12, Info CSI 00000355 [SR] Repairing corrupted file \\??\\C:\\Windows\\System32\\x.dll from store", clean[2], clean[3]];
+        Assert.Equal(Outcome.Repaired, IntegrityResults.FromCbs(inconclusive, 0, german, fixedFiles).Status);
+        Assert.Equal(Outcome.Failed, IntegrityResults.FromCbs(inconclusive, 0, german, [.. fixedFiles, "x [SR] Cannot repair member file"]).Status);
+        // English output keeps its own rules: an unclear English verdict is not overruled by the log.
+        var english = IntegrityResults.Sfc(new(Job.Sfc), 0, "Windows Resource Protection could not perform the requested operation.");
+        Assert.False(IntegrityResults.FromCbs(english, 0, "Windows Resource Protection could not perform the requested operation.", clean).Success);
+    }
     [Fact]
     public void ExactSfcCleanLineVerifiesIntegrity()
     {

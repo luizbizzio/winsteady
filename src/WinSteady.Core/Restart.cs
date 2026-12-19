@@ -24,7 +24,7 @@ public static class Restarts
             return new(Permit.Defer, "Outside preferred restart window");
         var s = f.Safety;
         if (!s.StorageKnown || s.CriticalDisk || s.HardwareRisk || s.OperationActive || s.Servicing != false || s.OnAc != true ||
-           s.Reboot == null || s.OfflineRepair || s.SpaceOk != true || s.Managed || f.PowerRequest != false || s.LoadOk != true || f.Users == null)
+           s.Reboot == null || s.OfflineRepair || s.Managed || f.PowerRequest != false || s.LoadOk != true || f.Users == null)
             return new(Permit.Defer, "Unsafe or unknown machine or session state");
         if (operation == Guid.Empty || f.Users.Select(u => u.Id).Distinct().Count() != f.Users.Count ||
             permissions.Where(p => p.Operation == operation).GroupBy(p => p.SessionId).Any(g => g.Count() > 1))

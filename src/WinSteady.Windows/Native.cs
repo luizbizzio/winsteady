@@ -73,7 +73,11 @@ internal static class Native
         throw new TimeoutException("Read-only Windows query timed out.");
     }
 
-    internal static Output Run(Tool tool, params string[] args)
+    internal static Output Run(Tool tool, params string[] args) => Run(tool, null, args);
+    // For a change that is harmless to cut short (emptying a cache). Past the limit the process is ended and the
+    // result is a failure, so a stuck Windows service cannot keep the scheduled task running for good.
+    internal static Output RunWithin(Tool tool, TimeSpan limit, params string[] args) => Run(tool, limit, args);
+    static Output Run(Tool tool, TimeSpan? limit, string[] args)
     {
         var psi = StartInfo(tool, args);
         SecureStore.CheckPath(psi.FileName);
@@ -85,7 +89,23 @@ internal static class Native
         void Show(string chunk) { if (Running.Parse(chunk) is { } percent) Running.Percent(percent); }
         var stdout = Drain(p.StandardOutput, CountOutput, Show); var stderr = Drain(p.StandardError, Count);
         bool modifying = !BoundedQuery(tool, args);
-        if (modifying)
+        if (limit is { } most)
+        {
+            // Progress keeps being reported as with any long step, until the limit.
+            var waited = Stopwatch.StartNew();
+            while (!p.WaitForExit((int)Math.Clamp((most - waited.Elapsed).TotalMilliseconds, 1, 30_000)))
+            {
+                if (waited.Elapsed >= most)
+                {
+                    try { p.Kill(entireProcessTree: true); }
+                    catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                    p.WaitForExit(5000);
+                    return new(-1, "", false);
+                }
+                Progress($"{tool} is still running ({waited.Elapsed.TotalMinutes:F1} min elapsed, {Interlocked.Read(ref observed)} output characters observed).");
+            }
+        }
+        else if (modifying)
             ObserveUntilExit(p.WaitForExit, elapsed =>
                 Progress($"{tool} is still running ({elapsed.TotalMinutes:F1} min elapsed, {Interlocked.Read(ref observed)} output characters observed)."));
         else WaitForQuery(p.WaitForExit, p.Kill);
@@ -197,31 +217,52 @@ public static class IntegrityResults
             if (file.Length <= offset || file.Length - offset > 8 * 1024 * 1024) return result;
             file.Position = offset;
             using var reader = new StreamReader(file);
-            int repaired = 0, unresolved = 0;
+            List<string> lines = [];
             while (reader.ReadLine() is { } line)
-            {
-                if (!line.Contains("[SR]", StringComparison.Ordinal)) continue;
-                if (line.Contains("Cannot repair", StringComparison.OrdinalIgnoreCase)) unresolved++;
-                if (line.Contains("Repairing corrupted", StringComparison.OrdinalIgnoreCase)) repaired++;
-            }
-            if (unresolved + repaired == 0) return result;
-            if (result.Status == Outcome.Repaired && unresolved == 0)
-                return result with { Detail = repaired > 0
-                    ? $"Corrupt system files were found and {repaired} {(repaired == 1 ? "was" : "were")} repaired. The next automatic check confirms they stay clean."
-                    : result.Detail };
-            return result with
-            {
-                Status = unresolved > 0 || result.Status == Outcome.Failed ? Outcome.Failed : Outcome.Inconclusive,
-                Health = unresolved > 0 || result.UnrepairedFiles ? Health.Warning : Health.Unknown,
-                Detail = $"CBS records during SFC: {repaired} repair attempts, {unresolved} unresolved indications. Verify final result before another repair."
-            };
+                if (line.Contains("[SR]", StringComparison.Ordinal)) lines.Add(line);
+            return FromCbs(result, output.Exit, output.Text, lines);
         }
         catch (Exception e) when (Queries.Expected(e)) { return result; }
+    }
+    // SFC prints its verdict in the language of Windows, but CBS.log is always English.
+    // On a Windows in another language, a clean CBS record stands in for the clean line SFC printed.
+    internal static Result FromCbs(Result result, int exit, string text, IReadOnlyList<string> lines)
+    {
+        int repaired = 0, unresolved = 0, verified = 0, finished = 0, pending = 0;
+        foreach (var line in lines)
+        {
+            if (line.Contains("Cannot repair", StringComparison.OrdinalIgnoreCase)) unresolved++;
+            if (line.Contains("Repairing corrupted", StringComparison.OrdinalIgnoreCase)) repaired++;
+            if (line.TrimEnd().EndsWith("[SR] Verify complete", StringComparison.Ordinal)) verified++;
+            if (line.TrimEnd().EndsWith("[SR] Repair complete", StringComparison.Ordinal)) finished++;
+            if (System.Text.RegularExpressions.Regex.Match(line, @"\[SR\] Repairing (\d+) components") is { Success: true } m && m.Groups[1].Value != "0") pending++;
+        }
+        bool english = text.Contains("Windows Resource Protection", StringComparison.OrdinalIgnoreCase);
+        if (unresolved + repaired == 0 && pending == 0 && !english && exit == 0 && result.Status == Outcome.Inconclusive &&
+            verified > 0 && verified == finished)
+            return result with { Status = Outcome.Completed, Health = Health.Healthy, Detail = "Windows Resource Protection reported no integrity violations." };
+        if (unresolved + repaired == 0) return result;
+        // The same for a repair: with every corrupt file fixed and nothing left, it counts as repaired, as in English.
+        if (unresolved == 0 && !english && exit is 0 or 1 && result.Status == Outcome.Inconclusive && verified > 0 && verified == finished)
+            result = result with { Status = Outcome.Repaired, Health = Health.Healthy };
+        if (result.Status == Outcome.Repaired && unresolved == 0)
+            return result with { Detail = repaired > 0
+                ? $"Corrupt system files were found and {repaired} {(repaired == 1 ? "was" : "were")} repaired. The next automatic check confirms they stay clean."
+                : result.Detail };
+        return result with
+        {
+            Status = unresolved > 0 || result.Status == Outcome.Failed ? Outcome.Failed : Outcome.Inconclusive,
+            Health = unresolved > 0 || result.UnrepairedFiles ? Health.Warning : Health.Unknown,
+            Detail = $"CBS records during SFC: {repaired} repair attempts, {unresolved} unresolved indications. Verify final result before another repair."
+        };
     }
     public static Result Check(Request r, int code) => code switch
     {
         0 => new(r, Outcome.Completed, Health.Healthy, "No NTFS errors reported", code),
         1 => new(r, Outcome.Repaired, Health.Warning, "NTFS reported corrections. Review the scan event.", code),
+        // 2 is housekeeping (unused index entries or security descriptors), done or left for a full check. No errors.
+        // Calling it a failure would stop the rest of maintenance and spend the retry budget on a healthy disk.
+        2 => new(r, Outcome.Completed, Health.Healthy, "No NTFS errors reported. Minor housekeeping is left for a later full check.", code),
         _ => new(r, Outcome.Failed, Health.Unknown, "Inconclusive NTFS result. Check Chkdsk and Wininit records before any offline repair.", code)
     };
     public static Result Sfc(Request r, int code, string text)

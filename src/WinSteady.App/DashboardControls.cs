@@ -255,7 +255,8 @@ public partial class MainWindow
 
     static string ResultInk(string status) => status switch
     {
-        "Failed" or "Interrupted" => "BadInk", "Deferred" or "PendingRestart" or "Inconclusive" => "WarnInk", _ => "Muted"
+        // A step that waited (on battery, the PC in use, Windows updating) is not a problem, so it is not shown in warning colors.
+        "Failed" or "Interrupted" => "BadInk", "PendingRestart" or "Inconclusive" => "WarnInk", _ => "Muted"
     };
 
     static StackPanel FindingContent(Evidence evidence, bool showLabel = true, bool detail = false)

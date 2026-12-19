@@ -48,8 +48,30 @@ internal static partial class Offline
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return BootStatus.Scheduled;
         return BootStatus.Unknown;
     }
-    internal static BootStatus Status(Volume v) => v.Ntfs && v.Letter.Length == 2 && char.IsAsciiLetter(v.Letter[0]) && v.Letter[1] == ':'
-        ? Parse(Native.Run(Tool.Chkntfs, v.Letter), v.Letter) : BootStatus.Unknown;
+    internal static BootStatus Status(Volume v)
+    {
+        if (!v.Ntfs || v.Letter.Length != 2 || !char.IsAsciiLetter(v.Letter[0]) || v.Letter[1] != ':') return BootStatus.Unknown;
+        var output = Native.Run(Tool.Chkntfs, v.Letter);
+        var status = Parse(output, v.Letter);
+        if (status != BootStatus.Unknown || !output.Complete || output.Exit != 0) return status;
+        // chkntfs answers in the language of Windows. Elsewhere the same facts come from the volume's dirty flag and
+        // the boot-time check list, so an offline repair is not refused on every Windows that is not in English.
+        return FromFacts(Protection.Dirty(v), BootList());
+    }
+    static string[]? BootList()
+    {
+        try
+        {
+            return Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager", "BootExecute", null) as string[];
+        }
+        catch (Exception e) when (Queries.Expected(e)) { return null; }
+    }
+    // Only Windows' own default entry means nothing is scheduled. Anything else counts as a scheduled check.
+    internal static BootStatus FromFacts(bool? dirty, string[]? boot) =>
+        dirty == null || boot == null ? BootStatus.Unknown
+        : dirty == true ? BootStatus.Dirty
+        : boot.Select(e => e.Trim()).Where(e => e.Length > 0).All(e => Regex.IsMatch(e, @"\Aautocheck autochk(?: /[A-Za-z]+)* \*\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) ? BootStatus.Clear
+        : BootStatus.Scheduled;
 
     internal static Decision Assess(Inventory data, History history, Settings cfg, Volume v, BootStatus status, bool? dirty, DateTimeOffset now)
     {
@@ -110,7 +132,7 @@ internal static partial class Offline
             pending.Ended is not { } end || end > data.Captured || data.ExternalWork || data.Servicing != false) return false;
         bool disk = pending.Action.Job is Job.BootCheck or Job.CheckDisk;
         if ((pending.Status == Outcome.PendingRestart || pending.Action.Job == Job.BootCheck) &&
-            (boot == null || boot <= end || boot > data.Captured || data.Reboot != false || data.HasOfflineEvidence)) return false;
+            (boot == null || boot <= end || boot > data.Captured || data.Reboot != false || data.OfflineFor(data.Find(pending.Action.Target)))) return false;
         if (!disk) return true;
         var target = data.Find(pending.Action.Target);
         return target is { Ntfs: true, Mapped: true } && mountMatches && status == BootStatus.Clear && dirty == false &&
@@ -170,6 +192,14 @@ internal static partial class Offline
                     targets[0].Equals("Checking file system on " + verifiedLetter, StringComparison.OrdinalIgnoreCase)) &&
                 lines.Any(x => x is "Windows has scanned the file system and found no problems." or
                     "Windows has made corrections to the file system.")) return true;
+            // The report is written in the language of Windows. Without the English heading, a report that names this
+            // volume (its letter, verified as above, or its volume name) stands in. The result is still only "review the
+            // record", never a success, and the volume must also be clean and no longer scheduled.
+            if (targets.Length == 0 && lines.Length > 0 &&
+                (Regex.Match(target.Id, @"Volume\{[0-9A-Fa-f-]{36}\}") is { Success: true } guid && field.Contains(guid.Value, StringComparison.OrdinalIgnoreCase) ||
+                 verifiedLetter == target.Letter && Regex.IsMatch(verifiedLetter, @"\A[A-Za-z]:\z") &&
+                    Regex.IsMatch(field, @"(?<![A-Za-z])" + Regex.Escape(verifiedLetter) + @"(?![\\/A-Za-z0-9])")))
+                return true;
         }
         return false;
     }

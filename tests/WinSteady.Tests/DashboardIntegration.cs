@@ -119,6 +119,22 @@ public class DashboardIntegration
         Assert.False(Sessions.ShouldNotifyCompletion(cfg, [success, success with { Status = Outcome.Failed }]));
     }
 
+    // The message window can take focus from a game: warnings never open it, only critical findings.
+    [Fact]
+    public void OnlyCriticalFindingsOpenAMessage()
+    {
+        Evidence Check(Health h) => new("Disk", "machine", h, "test", "detail", DateTimeOffset.UtcNow);
+        var success = new Result(new(Job.Sfc), Outcome.Completed, Health.Healthy, "verified");
+        var cfg = new Settings { NotifySuccess = true };
+        Assert.Null(Sessions.NoticeKind(false, [Check(Health.Warning)], new(), []));
+        Assert.Null(Sessions.NoticeKind(false, [Check(Health.Warning)], cfg, [success]));
+        Assert.Equal("storage-", Sessions.NoticeKind(true, [Check(Health.Warning), Check(Health.Critical)], new(), []));
+        // A critical finding that does not risk data (low free space, a USB stick) opens nothing.
+        Assert.Null(Sessions.NoticeKind(false, [Check(Health.Critical)], cfg, [success]));
+        Assert.Equal("completion-", Sessions.NoticeKind(false, [Check(Health.Healthy)], cfg, [success]));
+        Assert.Null(Sessions.NoticeKind(false, [Check(Health.Healthy)], new(), [success]));
+    }
+
     [Theory]
     [InlineData(Health.Unknown, Health.Unknown)]
     [InlineData(Health.Unsupported, Health.Unsupported)]

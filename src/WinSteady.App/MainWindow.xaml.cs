@@ -700,6 +700,10 @@ public partial class MainWindow : Window
     {
         if (!backend.Installed || DesignMode) return;
         Job? shown = null;
+        // A scheduled run with nothing due runs no tool, so no step ends, yet it publishes a new report. The tray and the
+        // window pick that up within half a minute, or a cleared warning would keep the alert icon until the app restarts.
+        DateTime published = PublishedStamp();
+        int sinceLook = 0;
         void Look()
         {
             var activity = backend.Activity();
@@ -726,7 +730,15 @@ public partial class MainWindow : Window
                 BackgroundBar.IsIndeterminate = activity.Percent == null;
                 BackgroundBar.Value = activity.Percent ?? 0;
             }
-            if (shown != null && activity?.Job != shown && !IsBusy)
+            bool republished = false;
+            if (++sinceLook >= 30)
+            {
+                sinceLook = 0;
+                var stamp = PublishedStamp();
+                republished = stamp != published && activity == null;
+                if (republished) published = stamp;
+            }
+            if ((shown != null && activity?.Job != shown || republished) && !IsBusy)
             {
                 try { if (backend.Last() is { } last) { summary = Readable.Apply(last); operationHistory = null; Render(); } }
                 catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException) { }
@@ -746,6 +758,16 @@ public partial class MainWindow : Window
         timer.Start();
         Closed += (_, _) => timer.Stop();
         Look();
+    }
+
+    static DateTime PublishedStamp()
+    {
+#if WINSTEADY_DESIGN_PREVIEW
+        return default;
+#else
+        try { return System.IO.File.GetLastWriteTimeUtc(System.IO.Path.Combine(WinSteady.Windows.Install.Public, "summary.json")); }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or ArgumentException) { return default; }
+#endif
     }
 
     async void StopScan(object sender, RoutedEventArgs e)

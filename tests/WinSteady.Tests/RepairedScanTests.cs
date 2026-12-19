@@ -48,21 +48,22 @@ public class RestorePointDeclinedTests
 
 public class BlockedPeriodTests
 {
+    // The task tries every 2 hours all day, so only a period covering all 12 tries stops it.
     [Fact]
     public void PeriodCoveringEveryTryIsFlagged() =>
-        Assert.True(Gate.BlocksEveryAttempt(new Settings { Maintenance = new(6, 0), BlockWindow = true, BlockedStart = new(5, 0), BlockedEnd = new(14, 1) }));
+        Assert.True(Gate.BlocksEveryAttempt(new Settings { Maintenance = new(6, 0), BlockWindow = true, BlockedStart = new(5, 0), BlockedEnd = new(4, 1) }));
 
     [Fact]
     public void FinalAttemptAtEndOfBlockIsAllowed() =>
-        Assert.False(Gate.BlocksEveryAttempt(new Settings { Maintenance = new(6, 0), BlockWindow = true, BlockedStart = new(5, 0), BlockedEnd = new(14, 0) }));
+        Assert.False(Gate.BlocksEveryAttempt(new Settings { Maintenance = new(6, 0), BlockWindow = true, BlockedStart = new(5, 0), BlockedEnd = new(4, 0) }));
 
     [Fact]
-    public void PeriodLeavingOneTryIsFine() =>
-        Assert.False(Gate.BlocksEveryAttempt(new Settings { Maintenance = new(6, 0), BlockWindow = true, BlockedStart = new(5, 0), BlockedEnd = new(11, 0) }));
+    public void LongEveningBlockLeavesLaterTries() =>
+        Assert.False(Gate.BlocksEveryAttempt(new Settings { Maintenance = new(6, 0), BlockWindow = true, BlockedStart = new(5, 0), BlockedEnd = new(14, 1) }));
 
     [Fact]
     public void PeriodAcrossMidnightIsChecked() =>
-        Assert.True(Gate.BlocksEveryAttempt(new Settings { Maintenance = new(22, 0), BlockWindow = true, BlockedStart = new(21, 0), BlockedEnd = new(6, 1) }));
+        Assert.True(Gate.BlocksEveryAttempt(new Settings { Maintenance = new(22, 0), BlockWindow = true, BlockedStart = new(21, 0), BlockedEnd = new(20, 1) }));
 
     [Fact]
     public void SwitchedOffNeverBlocks() =>

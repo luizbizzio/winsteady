@@ -85,6 +85,9 @@ internal static class DefenderScan
             ? last.EventId : 0;
         if (terminal == 1002)
             return new(request, Outcome.Cancelled, Health.Unknown, "Microsoft Defender stopped before completing the scan.", exit);
+        // -1: the wait reached its limit. Defender's own scan may still be running, so this is unverified, not a failure.
+        if (exit == -1)
+            return new(request, Outcome.Inconclusive, Health.Unknown, "Scan completion could not be verified. Check Windows Security.", exit);
         if (exit is not (0 or 3))
             return new(request, Outcome.Failed, Health.Unknown, "Microsoft Defender could not run the scan.", exit);
         if (terminal != 1001)

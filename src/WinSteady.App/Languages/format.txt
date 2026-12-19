@@ -12,6 +12,7 @@ Native.cs: CBS records during SFC: {repaired} repair attempts, {unresolved} unre
 Native.cs: DISM {r.Job} is still running ({elapsed.Elapsed.TotalMinutes:F1} min elapsed). Review the DISM log for progress.
 Native.cs: {tool} is still running ({elapsed.TotalMinutes:F1} min elapsed).
 Native.cs: {tool} is still running ({elapsed.TotalMinutes:F1} min elapsed, {Interlocked.Read(ref observed)} output characters observed).
+Native.cs: {tool} is still running ({waited.Elapsed.TotalMinutes:F1} min elapsed, {Interlocked.Read(ref observed)} output characters observed).
 Nvme.cs: Health log unavailable (Windows {Marshal.GetLastPInvokeError()}).
 Offline.cs: Boot check report matched volume. Review Wininit record {record.Value} for the Windows result.
 PowerPlan.cs: Hibernate after sleep · AC {Read(id, true)} s · battery {Read(id, false)} s. Zero means no configured timeout.

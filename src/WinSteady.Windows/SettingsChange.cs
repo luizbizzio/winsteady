@@ -70,6 +70,9 @@ internal static class SettingsChange
         var action = Restoration(key, target);
         if (!plan && !Applicable(key, inventory)) return;
         if (Policy.Decide(action, inventory.For(action, cfg, DateTimeOffset.UtcNow)).Permit != Permit.Allow) return;
+        // A restore that keeps failing waits like any job (30 min, 2 h, 6 h, then its week), instead of failing again on
+        // every scheduled run and filling the History.
+        if (Calendar.AutomaticHold(history.Get(action), cfg, DateTimeOffset.UtcNow)) return;
         var running = new Result(action, Outcome.Running, Health.Unknown, "Restoring a setting") { Started = DateTimeOffset.UtcNow };
         store.Begin(running);
         bool done = false;
@@ -135,7 +138,19 @@ internal static class SettingsChange
             "FastStartup" => new Output(Protection.SetFastStartup(desired == "enabled") ? 0 : 1, ""),
             _ => Native.Run(Tool.Powercfg, "/hibernate", "/type", desired)
         };
-        if (output.Exit != 0 || Read(key) != desired) throw new InvalidOperationException("Change unverified. Review journal.");
+        var after = Read(key);
+        if (output.Exit != 0 || after != desired)
+        {
+            // Only a setting left in an unknown state needs a review. One Windows refused to change is a plain failure,
+            // or every later maintenance run would wait for a review of nothing.
+            if (after != before) throw new InvalidOperationException("Change unverified. Review journal.");
+            if (!undo) File.Delete(Path.Combine(Install.Private, file));
+            var failed = running with { Status = Outcome.Failed, Health = Health.Unknown, Ended = DateTimeOffset.UtcNow,
+                Detail = "Operation failed. Inspect Windows diagnostics before retrying.", NativeCode = output.Exit };
+            history.Record(failed, TimeZoneInfo.Local, cfg);
+            store.Commit(history); store.Log(failed);
+            return failed;
+        }
         if (undo) File.Delete(Path.Combine(Install.Private, file));
         var done = running with { Status = Outcome.Completed, Health = Health.NotApplicable, Ended = DateTimeOffset.UtcNow, Detail = $"{key} verified as {desired}." };
         history.Record(done, TimeZoneInfo.Local, cfg);

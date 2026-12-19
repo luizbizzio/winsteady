@@ -30,6 +30,31 @@ public class Boundaries
         Assert.False(WinSteady.Core.HardwareReview.Reviewable(limit));
     }
 
+    // A fatal record holds maintenance only with a crash or unexpected restart within a day of it.
+    [Fact]
+    public void FatalHardwareRecordHoldsOnlyNearACrash()
+    {
+        var at = new DateTimeOffset(2026, 11, 21, 5, 30, 0, TimeSpan.Zero);
+        Assert.Equal(Health.Warning, StorageEvents.WithCrashes(Health.Critical, at, []));
+        Assert.Equal(Health.Warning, StorageEvents.WithCrashes(Health.Critical, at, [at.AddDays(9)]));
+        Assert.Equal(Health.Critical, StorageEvents.WithCrashes(Health.Critical, at, [at.AddMinutes(-3)]));
+        // Crash history unreadable: it still holds.
+        Assert.Equal(Health.Critical, StorageEvents.WithCrashes(Health.Critical, at, null));
+        Assert.Equal(Health.Warning, StorageEvents.WithCrashes(Health.Warning, at, [at]));
+    }
+    // A flood of corrected errors lists the newest 64 and still finds an older fatal one.
+    [Fact]
+    public void CorrectedErrorFloodStillFindsOlderFatalOnes()
+    {
+        int listed = 0, serious = 0, kept = 0;
+        for (int n = 0; n < 1000; n++) if (StorageEvents.Keep(Health.Warning, ref listed, ref serious)) kept++;
+        Assert.Equal(64, kept);
+        Assert.True(StorageEvents.Keep(Health.Critical, ref listed, ref serious));
+        for (int n = 0; n < 100; n++) StorageEvents.Keep(Health.Critical, ref listed, ref serious);
+        Assert.Equal(64, serious);
+        Assert.False(StorageEvents.Keep(Health.Critical, ref listed, ref serious));
+    }
+
     [Fact]
     public void ARefusedRegistryReadDoesNotStopTheCheck() =>
         Assert.True(WinSteady.Windows.Queries.Expected(new System.Security.SecurityException("Requested registry access is not allowed.")));

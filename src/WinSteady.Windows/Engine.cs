@@ -56,7 +56,7 @@ public sealed class Engine(Settings cfg)
                     _ => 0
                 };
                 string next = last.Status is Outcome.Interrupted or Outcome.PendingRestart ? "Review required" :
-                    stamp.Failures > cfg.RetryLimit ? "Retry budget exhausted. Review evidence before an approved manual retry." :
+                    Calendar.Exhausted(stamp, cfg, i.Captured) ? "Failed several times in a row. It is tried again after its usual interval." :
                     stamp.Retry is { } retry ? $"Retry after {retry:u}" :
                     j == Job.RestoreHealth ? $"RestoreHealth policy: {cfg.RestoreHealthPolicy}" :
                     interval == 0 ? "Periodic execution disabled" :
@@ -111,11 +111,17 @@ public sealed class Engine(Settings cfg)
             throw new UnauthorizedAccessException("Preview only supports scheduled observations.");
         var store = Install.OpenStore(system: scheduled);
         using var guard = store.Acquire();
+        using var awake = Awake.Start();
         File.Delete(Path.Combine(Install.Public, Cleanup.ReceiptFile));
         // A Run button should show at once. Reading the PC first takes a minute or more.
         using var shown = request != null && request.Job is not (Job.DefenderScan or Job.DefenderFullScan) ? Running.Start(request.Job) : null;
         var config = store.Read<Settings>("settings.json");
         config.Validate();
+        // A step left unfinished by a power cut or shutdown no longer stops maintenance. Only while a Windows repair tool
+        // is still running is it left alone.
+        if (!ServicingActivity.LeftBehind())
+            try { if (store.Abandon(config, DateTimeOffset.UtcNow) is { } abandoned) store.Log(abandoned); }
+            catch (InvalidDataException) { }
         var h = store.Load();
         if (scheduled && !Install.Synchronized(store, config))
         {
@@ -127,13 +133,16 @@ public sealed class Engine(Settings cfg)
         if (scheduled && Gate.Reason(config, now, TimeZoneInfo.Local, PowerState.OnBattery()) != null) return [];
         if (scheduled && h.LastCycle is { } last)
         {
-            bool same = Calendar.Day(now, TimeZoneInfo.Local) == Calendar.Day(last, TimeZoneInfo.Local);
+            bool same = Calendar.MaintenanceDay(now, TimeZoneInfo.Local, config.Maintenance) == Calendar.MaintenanceDay(last, TimeZoneInfo.Local, config.Maintenance);
             if (last > now) return [];
             if (same)
             {
 #if WINSTEADY_VALIDATED_AUTOMATION
-                if(h.Catchups>=config.RetryLimit || now-last<TimeSpan.FromMinutes(30) ||
-                    !h.Jobs.Values.Any(j=>j.Last?.Status==Outcome.Deferred || j.Retry<=now))return [];
+                // Up to three more runs a day while something waits, at the task's 2-hour repeats. Not tied to the retry limit:
+                // a run that only waited (Windows busy, no power) did not fail. Only what the last run held counts: a job turned off
+                // since, or deferred days ago, does not bring the PC to read everything again three times a day.
+                if(h.Catchups>=3 || now-last<TimeSpan.FromMinutes(30) ||
+                    !h.Jobs.Values.Any(j=>j.Last is {Status:Outcome.Deferred,Ended:{} held} && held>=last || j.Retry<=now))return [];
                 h.Catchups++;
 #else
                 return [];
@@ -144,10 +153,13 @@ public sealed class Engine(Settings cfg)
         bool week = h.LastRecovery == null || now - h.LastRecovery >= TimeSpan.FromDays(config.WeeklyDays);
         bool month = h.LastBattery == null || Calendar.Day(now, TimeZoneInfo.Local) >= Calendar.NextMonth(Calendar.Day(h.LastBattery.Value, TimeZoneInfo.Local), h.BatteryAnchor);
         var i = new Engine(config).Read(h, week || month, month);
+        // Reading the logs moved their checkpoints past these events, and every job saves the history. Keep the events
+        // with it, or a PC turned off during a long job would lose them for good.
+        h.Trends.AddRange(i.Checks.Where(e => e.Module is "Disk" or "SMART" or "Drivers" or "Driver" or "BugCheck" or "Storage event" or "Boot" or "Unexpected shutdown" or "Volume verification"));
         Queries.Try(i, "Restart verification", () =>
         {
             var boot = Sessions.Boot(i.Captured);
-            if (boot.Elapsed != null && i.Reboot == false && !i.HasOfflineEvidence) h.ConfirmBoot(i.Captured - boot.Elapsed.Value, i.Captured);
+            if (boot.Elapsed != null && i.Reboot == false && !i.OfflineFor(null)) h.ConfirmBoot(i.Captured - boot.Elapsed.Value, i.Captured);
             if (boot.Elapsed != null) Offline.VerifyBootCheck(i, h, config, i.Captured - boot.Elapsed.Value);
         });
         h.RecoverySnapshot = i.Checks.Where(e => e.Module is "WinRE" or "Restore points" or "System Protection" or "VSS" or "Quick recovery" or "Battery" or "Encryption").ToList();
@@ -170,7 +182,6 @@ public sealed class Engine(Settings cfg)
             h.LastCycle = now;
             Queries.Try(i, "Notification", () => Sessions.Notify(i, h, config, results));
         }
-        h.Trends.AddRange(i.Checks.Where(e => e.Module is "Disk" or "SMART" or "Drivers" or "Driver" or "BugCheck" or "Storage event" or "Boot" or "Unexpected shutdown" or "Volume verification"));
         var holds = h.CriticalHolds(DateTimeOffset.UtcNow).ToArray();
         if (holds.Length >= 4096) throw new InvalidDataException("Review critical holds");
         h.Trends = h.Trends.Where(e => e.Observed >= now.AddDays(-config.HistoryDays))
@@ -228,7 +239,11 @@ internal sealed class Executor : IExecutor
                     return IntegrityResults.Check(r, disk.Exit);
                 case Job.Retrim when v != null && Protection.Trim(i) == true: return Protection.Retrim(r with { Target = v.Id }, v) with { Action = r };
                 case Job.Defrag when v is { CanDefrag: true }: return Protection.Defrag(r with { Target = v.Id }, v) with { Action = r };
-                case Job.RestorePoint when c.RestorePoints || r.Approved: return Recovery.CreatePoint(r);
+                // A stuck shadow copy service can keep System Restore from ever answering. A point takes minutes, so after an
+                // hour the scheduled task stops waiting and tries again later. A point still being made is not harmed.
+                case Job.RestorePoint when c.RestorePoints || r.Approved:
+                    try { return Queries.Within(TimeSpan.FromHours(1), () => Recovery.CreatePoint(r)); }
+                    catch (TimeoutException) { return new(r, Outcome.Failed, Health.Unknown, "Windows did not answer in time."); }
                 // Superseded versions of updated components only. Without /ResetBase, installed updates can still be removed.
                 case Job.ComponentCleanup:
                     var stored = Native.RunConsole(Tool.Dism, "/Online /Cleanup-Image /StartComponentCleanup /NoRestart");
@@ -243,17 +258,22 @@ internal sealed class Executor : IExecutor
                 case Job.DefenderFullScan:
                     string kind = r.Job == Job.DefenderFullScan ? "Full" : "Quick";
                     var started = DateTime.UtcNow;
-                    var scan = Native.Run(Tool.PowerShell, "-NoProfile", "-NonInteractive", "-Command",
+                    // Ending the waiting PowerShell does not stop Defender's own scan, so a scan that never reports back frees
+                    // the scheduled task after 4 hours (quick) or 24 hours (full) instead of holding it until a restart.
+                    var scan = Native.RunWithin(Tool.PowerShell, TimeSpan.FromHours(r.Job == Job.DefenderFullScan ? 24 : 4), "-NoProfile", "-NonInteractive", "-Command",
                         $"$ErrorActionPreference='Stop'; $start=Get-Date; Start-MpScan -ScanType {kind}Scan; if(@(Get-MpThreatDetection | Where-Object InitialDetectionTime -ge $start).Count){{exit 3}}");
                     return DefenderScan.Classify(r, scan.Exit, DefenderScan.Read(started, DateTime.UtcNow));
                 case Job.Cleanup:
 #if WINSTEADY_VALIDATED_CLEANUP
-                    var clean=Cleanup.Inspect(Category.WindowsTemp,c,true);
-                    var logs=Cleanup.Inspect(Category.Logs,c,true);
-                    var reports=Cleanup.Inspect(Category.ErrorReports,c,true);
+                    var clean=Cleanup.Part(Category.WindowsTemp,c);
+                    var logs=Cleanup.Part(Category.Logs,c);
+                    var reports=Cleanup.Part(Category.ErrorReports,c);
                     // Windows owns this cache, so its own command empties it.
-                    var delivery=Native.Run(Tool.PowerShell,"-NoProfile","-NonInteractive","-Command","$ErrorActionPreference='Stop'; Delete-DeliveryOptimizationCache -Force");
-                    return Cleanup.Summarize(r, delivery.Exit, clean, reports, logs);
+                    // With Delivery Optimization turned off there is no cache to clear, and its command fails. That is no problem.
+                    bool sharing=Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\DoSvc","Start",null) is int start && start!=4;
+                    // Emptying the cache is harmless to stop, so a stuck Delivery Optimization service gets 15 minutes.
+                    int cache=sharing?Native.RunWithin(Tool.PowerShell,TimeSpan.FromMinutes(15),"-NoProfile","-NonInteractive","-Command","$ErrorActionPreference='Stop'; Delete-DeliveryOptimizationCache -Force").Exit:0;
+                    return Cleanup.Summarize(r, cache, clean, reports, logs);
 #else
                     return new(r, Outcome.Deferred, Health.Unknown, "Deletion disabled pending filesystem race validation.");
 #endif

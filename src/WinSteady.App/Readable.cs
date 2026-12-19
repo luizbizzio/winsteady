@@ -71,7 +71,7 @@ internal static class Readable
         var repaired = Regex.Match(text, @"^Corrupt system files were found and (\d+) (?:was|were) repaired\. The next automatic check confirms they stay clean\.$");
         if (repaired.Success)
             return Loc.T("System files repaired: {0}. The next automatic check confirms they stay clean.", repaired.Groups[1].Value);
-        var cleanup = Regex.Match(text, @"^(No files were removed\.|Removed (\d+) old files?( \([\d.,]+ [GM]B\))?\.)( Some eligible files could not be removed\.)?( The update sharing cache could not be cleared\.)?$");
+        var cleanup = Regex.Match(text, @"^(No files were removed\.|Removed (\d+) old files?( \([\d.,]+ [GM]B\))?\.)( Some eligible files could not be removed\.)?( Some folders could not be checked, so nothing in them was removed\.)?( The update sharing cache could not be cleared\.)?$");
         if (cleanup.Success)
         {
             string count = cleanup.Groups[2].Value;
@@ -83,7 +83,8 @@ internal static class Readable
             };
             if (cleanup.Groups[3].Success) line += cleanup.Groups[3].Value;
             if (cleanup.Groups[4].Success) line += " " + Loc.T("Some eligible files could not be removed.");
-            if (cleanup.Groups[5].Success) line += " " + Loc.T("The update sharing cache could not be cleared.");
+            if (cleanup.Groups[5].Success) line += " " + Loc.T("Some folders could not be checked, so nothing in them was removed.");
+            if (cleanup.Groups[6].Success) line += " " + Loc.T("The update sharing cache could not be cleared.");
             return line;
         }
         var scan = Regex.Match(text, @"^(Microsoft Defender (quick|full) scan found no threats|You stopped the (quick|full) scan)\.$");
@@ -108,8 +109,11 @@ internal static class Readable
                 // An administrator reviewed it: it stays listed but no longer counts as a problem.
                 if (e.Health == Health.NotApplicable && e.Recommendation == HardwareReview.Note)
                     return Say(Loc.T("Windows logged a serious hardware error on {0}.", logged), HardwareReview.Note, Health.NotApplicable);
-                if (e.Health == Health.Critical || d.Contains(" · fatal · ", StringComparison.Ordinal))
+                // Older builds saved fatal records as not applicable. A fatal record kept as a warning had no crash near it.
+                if (e.Health == Health.Critical || e.Health == Health.NotApplicable && d.Contains(" · fatal · ", StringComparison.Ordinal))
                     return Say(Loc.T("Windows logged a serious hardware error on {0}.", logged), "Back up your files and review the hardware event before maintenance.", Health.Critical);
+                if (d.Contains(" · fatal · ", StringComparison.Ordinal))
+                    return Say(Loc.T("Windows logged a serious hardware error on {0}.", logged), null, Health.Warning);
                 return d.Contains(" · corrected · ", StringComparison.Ordinal)
                     ? Say(Loc.T("Windows logged a hardware error it corrected on {0}.", logged), e.Recommendation) : e;
             }

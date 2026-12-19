@@ -77,9 +77,10 @@ public record Settings
     public int LogDays { get; init; } = 60;
     public int HistoryDays { get; init; } = 365;
     public int WarningGiB { get; init; } = 50;
-    public int CriticalGiB { get; init; } = 25;
+    // Below the critical level, the jobs that need room (RestoreHealth, restore points, defragmentation) wait.
+    public int CriticalGiB { get; init; } = 10;
     public int WarningPercent { get; init; } = 10;
-    public int CriticalPercent { get; init; } = 5;
+    public int CriticalPercent { get; init; } = 1;
     public int RetryLimit { get; init; } = 3;
     public int RestartDays { get; init; }
     public TimeOnly? WindowStart { get; init; } = new(3, 0);
@@ -148,13 +149,22 @@ public static class Policy
         if (!Enum.IsDefined(r.Job) || string.IsNullOrWhiteSpace(r.Target)) return new(Permit.Block, "Invalid request");
         if (s.CriticalDisk) return new(Permit.Block, "Back up immediately. Critical storage evidence.");
         if (s.HardwareRisk) return new(Permit.Defer, "Recent severe or unverified hardware evidence. Back up and review WHEA before maintenance.");
-        if (s.OperationActive || s.Servicing != false) return new(Permit.Defer, "Active or uncertain servicing or maintenance");
+        // Windows Update installing (often for a long time right after the PC starts) holds Windows and disk repairs and
+        // restore points. TRIM, defragmentation, cleanup of old files and Defender scans do not touch servicing.
+        bool independent = r.Job is Job.Retrim or Job.Defrag or Job.Cleanup or Job.DefenderScan or Job.DefenderFullScan;
+        if (s.OperationActive || s.Servicing != false && !independent) return new(Permit.Defer, "Active or uncertain servicing or maintenance");
         if (s.Managed) return new(Permit.Manual, "Check organization policy");
-        if (!s.StorageKnown || s.SpaceOk != true || s.OfflineRepair && r.Job is not (Job.SpotFix or Job.Fix or Job.Restart or Job.BootCheck))
+        // Only these need room: RestoreHealth downloads and stages repair files, a restore point needs shadow storage and
+        // defragmentation needs free space to move files into. The rest write little more than a log, and cleanup frees space.
+        bool needsSpace = r.Job is Job.RestoreHealth or Job.RestorePoint or Job.Defrag;
+        if (!s.StorageKnown || s.SpaceOk != true && needsSpace || s.OfflineRepair && r.Job is not (Job.SpotFix or Job.Fix or Job.Restart or Job.BootCheck))
             return new(Permit.Defer, "Storage mapping, space or offline repair prerequisite");
         bool batteryDiagnostic = s.OnAc == false && cfg?.OnlyOnAc == false && r.Job is Job.ScanHealth or Job.DefenderScan;
         if ((s.OnAc != true && !batteryDiagnostic) || s.LoadOk != true) return new(Permit.Defer, "Power or load prerequisite");
-        if (s.Reboot != false && r.Job != Job.Restart) return new(Permit.Defer, "Restart required or status unknown");
+        // An update waiting for a restart only matters to jobs that use Windows servicing or repair files. Many PCs wait
+        // weeks for that restart, and TRIM, defragmentation, cleanup and Defender scans do not touch servicing.
+        bool anyRestart = r.Job is Job.Retrim or Job.Defrag or Job.Cleanup or Job.DefenderScan or Job.DefenderFullScan;
+        if (s.Reboot != false && r.Job != Job.Restart && !anyRestart) return new(Permit.Defer, "Restart required or status unknown");
         if (r.Job is Job.SpotFix or Job.BootCheck or Job.Fix or Job.Surface or Job.BadClusters or Job.TrimEnable or Job.Hibernate or Job.QuickRecovery or Job.Rollback)
         {
             if (!r.Manual) return new(Permit.Manual, "Manual operation only");

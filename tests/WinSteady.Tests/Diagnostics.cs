@@ -33,10 +33,14 @@ public class Diagnostics
         Assert.Equal(35, Read().Metrics!["Temperature"]);
         b[53] = 101;
         Assert.Equal(Health.Warning, Read().Health);
+        // Temperature alone (bit 1) passes when the drive cools: a warning. Spare, reliability or read-only bits are critical.
         b[48] = 2;
+        Assert.Equal(Health.Warning, Read().Health);
+        b[48] = 4;
         Assert.Equal(Health.Critical, Read().Health);
+        // A lifetime media error count is a warning. A new one is critical through the Trend comparison.
         b[48] = 0; b[48 + 160 + 15] = 1;
-        Assert.Equal(Health.Critical, Read().Health);
+        Assert.Equal(Health.Warning, Read().Health);
         Assert.False(Read().Metrics!.ContainsKey("MediaErrors"));
         Assert.Equal(Health.Unknown, Protection.DecodeNvme(b, 559, "fixture", default).Health);
         b[27] = 127;

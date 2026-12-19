@@ -78,13 +78,20 @@ public static partial class Monitoring
                 for (int n = 0; n < i.Checks.Count; n++)
                     if (i.Checks[n] is { Module: "Antivirus", Health: Health.Warning } off) i.Checks[n] = off with { Health = Health.NotApplicable };
         });
-        Try(i, "Updates", () => Queries.Com("Microsoft.Update.Session", s =>
+        // The Windows Update agent can stop answering while its service starts or is stuck. A call that never returns
+        // would keep the scheduled task running for good and stop every later run, so it is given two minutes.
+        Try(i, "Updates", () =>
+        {
+            var u = Queries.Within(TimeSpan.FromMinutes(2), () =>
+            {
+                var found = new Inventory { Captured = i.Captured };
+                Queries.Com("Microsoft.Update.Session", s =>
         {
             dynamic search = s.CreateUpdateSearcher();
             try
             {
                 int count = Math.Min(100, (int)search.GetTotalHistoryCount());
-                if (count == 0) { i.Add("Updates", "machine", Health.Unknown, "WUA", "No history available"); return; }
+                if (count == 0) { found.Add("Updates", "machine", Health.Unknown, "WUA", "No history available"); return; }
                 dynamic entries = search.QueryHistory(0, count);
                 try
                 {
@@ -112,18 +119,23 @@ public static partial class Monitoring
                             // and would always be the latest entry. Their failures still show.
                             if (result == 2 && (title.StartsWith("Security Intelligence Update", StringComparison.Ordinal) ||
                                 System.Text.RegularExpressions.Regex.IsMatch(title, @"\A[0-9A-Z]{12}-"))) continue;
-                            i.Checks.Add(new("Updates", "machine", result == 2 ? Health.NotApplicable : Health.Warning, "WUA",
+                            found.Checks.Add(new("Updates", "machine", result == 2 ? Health.NotApplicable : Health.Warning, "WUA",
                                 $"{title} · operation {item.Operation} · result {result} · 0x{code:X8}", new DateTimeOffset(DateTime.SpecifyKind(date, DateTimeKind.Utc)), "Most recent 100 records"));
                         }
                         finally { Marshal.FinalReleaseComObject(item); }
                     }
-                    i.UpdateAttempts.AddRange(attempts);
-                    Settle(i.Checks);
+                    found.UpdateAttempts.AddRange(attempts);
                 }
                 finally { Marshal.FinalReleaseComObject(entries); }
             }
             finally { Marshal.FinalReleaseComObject(search); }
-        }));
+                });
+                return found;
+            });
+            i.Checks.AddRange(u.Checks);
+            i.UpdateAttempts.AddRange(u.UpdateAttempts);
+            Settle(i.Checks);
+        });
         foreach (string channel in new[] { "System", "Application" }) Try(i, channel, () => Events(i, state, channel));
         Correlate(i);
     }
@@ -132,7 +144,11 @@ public static partial class Monitoring
     internal static void Settle(List<Evidence> checks)
     {
         static string Title(Evidence e) => e.Detail.Split(" · operation ")[0];
-        static bool Windows(string title) => System.Text.RegularExpressions.Regex.IsMatch(title, @"^\d{4}-\d{2} (Cumulative |Security |Preview )*Update( Preview)? (for Windows .*)?\(KB\d+\)");
+        static bool Windows(string title) => System.Text.RegularExpressions.Regex.IsMatch(title, @"^\d{4}-\d{2} (Cumulative |Security |Preview )*Update( Preview)? (for Windows .*)?\(KB\d+\)") ||
+            // Windows names its updates in its own language ("2026-12 Atualização Cumulativa para Windows 11 ... (KB…)").
+            // The month, the KB number and the Windows build ("(26300.10075)") stay the same in every language. Other
+            // monthly updates (.NET, the Defender platform) carry no build, so they never stand in for a Windows one.
+            System.Text.RegularExpressions.Regex.IsMatch(title, @"^\d{4}-\d{2} .*\(KB\d+\) \(\d{5}\.\d+\)\s*$");
         var updates = checks.Where(e => e.Module == "Updates" && e.Source == "WUA").ToList();
         var installed = updates.Where(e => e.Health == Health.NotApplicable).ToList();
         var failures = updates.Where(e => e.Health == Health.Warning).ToList();
@@ -145,7 +161,9 @@ public static partial class Monitoring
     {
         // Defender definitions install several times a day, so only Windows and driver updates count, and only the day before.
         // The event itself is already listed, so the link is information, not another warning.
-        var updates = i.Checks.Where(x => x.Module == "Updates" && x.Source == "WUA" && !x.Detail.StartsWith("Security Intelligence Update", StringComparison.Ordinal)).ToList();
+        var updates = i.Checks.Where(x => x.Module == "Updates" && x.Source == "WUA" && !x.Detail.StartsWith("Security Intelligence Update", StringComparison.Ordinal) &&
+            // Defender definitions always carry this KB number, whatever the language of Windows.
+            !x.Detail.Contains("KB2267602", StringComparison.OrdinalIgnoreCase)).ToList();
         foreach (var e in i.Checks.Where(x => x.Module is "BugCheck" or "Storage event" or "Unexpected shutdown").ToArray())
         {
             var update = updates.Where(x => x.Observed <= e.Observed && e.Observed - x.Observed < TimeSpan.FromDays(1)).MaxBy(x => x.Observed);

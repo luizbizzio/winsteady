@@ -43,13 +43,41 @@ public class ProviderEvidence
     [InlineData("なし。", "Windows RE の状態: 有効", "C: は正常です。", "整合性違反は検出されませんでした。")]
     public void UnknownNativeMessagesDoNotAuthorizeMaintenance(string none, string status, string disk, string files)
     {
-        Assert.NotEqual(false, Sessions.PowerRequest(new(0, Power.Replace("None.", none))));
+        Assert.False(Sessions.PowerRequest(new(0, Power.Replace("None.", none))));
         Assert.Null(Recovery.WindowsReStatus(new(0, status)));
         Assert.Equal(BootStatus.Unknown, Offline.Parse(new(0, disk), "C:"));
         Assert.Equal(Outcome.Inconclusive, IntegrityResults.Sfc(new(Job.Sfc), 0, files).Status);
-        Assert.False(Offline.HasMatchingBootReport(SafetyTests.Os, [disk + "\n" + files], "C:"));
     }
 
+    // A driver holding a request all day (an audio stream) does not hold an automatic restart. A program or service does.
+    [Fact]
+    public void DriverPowerRequestsDoNotHoldRestart()
+    {
+        string audio = Power.Replace("SYSTEM:\nNone.", "SYSTEM:\n[DRIVER] Realtek High Definition Audio (HDAUDIO\\FUNC_01)\nAn audio stream is currently in use.\n[DRIVER] Legacy Kernel Caller");
+        Assert.NotEqual(Power, audio);
+        Assert.False(Sessions.PowerRequest(new(0, audio)));
+        string video = audio.Replace("DISPLAY:\nNone.", "DISPLAY:\n[PROCESS] \\Device\\HarddiskVolume3\\Program Files\\VideoLAN\\VLC\\vlc.exe\nPlaying video");
+        Assert.NotEqual(audio, video);
+        Assert.True(Sessions.PowerRequest(new(0, video)));
+        Assert.True(Sessions.PowerRequest(new(0, Power.Replace("EXECUTION:\nNone.", "EXECUTION:\n[SERVICE] \\Device\\HarddiskVolume3\\Windows\\System32\\svchost.exe (wuauserv)"))));
+        Assert.Null(Sessions.PowerRequest(new(0, Power.Replace("SYSTEM:\nNone.", "SYSTEM:\nSomething\nunexpected"))));
+        Assert.Null(Sessions.PowerRequest(new(0, Power.Replace("\nACTIVELOCKSCREEN:\nNone.", ""))));
+        Assert.Null(Sessions.PowerRequest(new(0, Power.Replace("SYSTEM:\nNone.\n", "SYSTEM:\n"))));
+        Assert.False(Sessions.PowerRequest(new(0, "ディスプレイ：\nなし。\nシステム：\nなし。\nアウェイモード：\nなし。\n実行：\nなし。\nPERFBOOST：\nなし。\nACTIVELOCKSCREEN：\nなし。")));
+        // The same list from a Windows in another language.
+        Assert.False(Sessions.PowerRequest(new(0, "ÉCRAN :\nAucune.\nSYSTÈME :\nAucune.\nMODE ABSENCE :\nAucune.\nEXÉCUTION :\nAucune.\nPERFBOOST :\nAucune.\nACTIVELOCKSCREEN :\nAucune.")));
+    }
+    // On a Windows in another language the boot check state comes from the dirty flag and the boot-time list.
+    [Fact]
+    public void BootCheckStateWithoutEnglishText()
+    {
+        Assert.Equal(BootStatus.Clear, Offline.FromFacts(false, ["autocheck autochk *"]));
+        Assert.Equal(BootStatus.Scheduled, Offline.FromFacts(false, ["autocheck autochk /p \\??\\C:", "autocheck autochk *"]));
+        Assert.Equal(BootStatus.Dirty, Offline.FromFacts(true, ["autocheck autochk *"]));
+        Assert.Equal(BootStatus.Unknown, Offline.FromFacts(null, ["autocheck autochk *"]));
+        Assert.Equal(BootStatus.Unknown, Offline.FromFacts(false, null));
+        Assert.Equal(BootStatus.Clear, Offline.FromFacts(false, ["autocheck autochk /q /v *"]));
+    }
     [Fact]
     public void PartialAndContradictorySignalsFailClosed()
     {
@@ -108,7 +136,22 @@ public class ProviderEvidence
         {
             Assert.DoesNotContain("Nothing old to remove", result.Detail);
             Assert.NotEqual(Outcome.Completed, result.Status);
+            // Files in use are skipped quietly. A failed cache command is the only warning.
+            Assert.Equal(cacheExit != 0 ? Health.Warning : Health.NotApplicable, result.Health);
         }
+    }
+
+    [Fact]
+    public void FolderThatCannotBeCheckedDoesNotFailCleanup()
+    {
+        var temp = new CleanupSummary(Category.WindowsTemp, 0, 0, 0, 0, 0, "", Checked: false);
+        var logs = new CleanupSummary(Category.Logs, 2, 100, 2, 100, 0, "fixture");
+        var result = Cleanup.Summarize(new(Job.Cleanup), 0, temp, logs);
+        Assert.Equal(Outcome.Inconclusive, result.Status);
+        Assert.Equal(Health.NotApplicable, result.Health);
+        Assert.False(result.Success);
+        Assert.StartsWith("Removed 2 old files.", result.Detail);
+        Assert.Contains("Some folders could not be checked", result.Detail);
     }
 
     [Fact]

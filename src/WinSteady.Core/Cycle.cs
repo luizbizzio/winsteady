@@ -3,9 +3,36 @@ namespace WinSteady.Core;
 public static class Calendar
 {
     public static bool AutomaticHold(Stamp s, Settings cfg, DateTimeOffset now) =>
-        s.Failures > cfg.RetryLimit || s.Attempt > now || s.Success > now || s.Retry > now ||
+        Exhausted(s, cfg, now) || s.Attempt > now || s.Success > now || s.Retry > now ||
         s.Last?.Status is Outcome.Interrupted or Outcome.PendingRestart;
+    // After the quick retries run out, a job waits its usual interval and then gets one more try.
+    // A passing problem (a busy disk, no internet) must not stop maintenance for good.
+    // Disk risk, boot work and interrupted operations still hold it, through their own checks.
+    public static bool Exhausted(Stamp s, Settings cfg, DateTimeOffset now) =>
+        s.Failures > cfg.RetryLimit && !(s.Attempt is { } tried && s.Last is { } last && tried <= now &&
+            now - tried >= TimeSpan.FromDays(Interval(last.Action.Job, cfg)));
+    // A job with its schedule turned off still runs as a follow-up or after new evidence: those wait a week.
+    static int Interval(Job j, Settings c) => Days(j, c) is > 0 and var days ? days : 7;
+    static int Days(Job j, Settings c) => j switch
+    {
+        Job.ScanHealth => c.ScanHealthDays,
+        Job.Sfc => c.SfcDays,
+        Job.CheckDisk => c.CheckDiskDays,
+        Job.Retrim => c.RetrimDays,
+        Job.Defrag => c.DefragDays,
+        Job.DefenderScan => c.DefenderScanDays,
+        Job.DefenderFullScan => c.DefenderFullScanDays,
+        Job.ComponentCleanup => c.ComponentCleanupDays,
+        Job.Cleanup => c.CleanupDays ?? c.WeeklyDays,
+        Job.RestorePoint => c.WeeklyDays,
+        // RestoreHealth runs when needed, not on a fixed interval.
+        _ => 7
+    };
     public static DateOnly Day(DateTimeOffset t, TimeZoneInfo z) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(t, z).DateTime);
+    // A maintenance day starts at the chosen maintenance time, not at midnight. The task repeats all day, and a try
+    // at 01:00 belongs to the day that began at yesterday's 03:00, so it does not start a second full run.
+    public static DateOnly MaintenanceDay(DateTimeOffset t, TimeZoneInfo z, TimeOnly start) =>
+        DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(t, z).DateTime - start.ToTimeSpan());
     public static DateOnly NextMonth(DateOnly previous, int anchor)
     {
         var next = previous.AddMonths(1);
@@ -82,7 +109,10 @@ public sealed class Cycle(Settings cfg, History state, TimeProvider clock, IPref
         }
         if (single != null)
         {
-            if (state.Offline.Count > 0 || state.Jobs.Values.Any(x => x.Last?.Status == Outcome.PendingRestart))
+            // TRIM, defragmentation, cleanup, Defender scans and restore points do not depend on a restart or an offline
+            // check, as in the scheduled run. The Windows and disk repairs still wait for them.
+            bool independent = single.Job is Job.Retrim or Job.Defrag or Job.Cleanup or Job.DefenderScan or Job.DefenderFullScan or Job.RestorePoint;
+            if (!independent && (state.Offline.Count > 0 || state.Jobs.Values.Any(x => x.Last?.Status == Outcome.PendingRestart)))
                 return [new(single, Outcome.Deferred, Health.Unknown, "Offline verification or confirmed full boot required.")];
             var result = Do(single);
             if (single.Job == Job.RestoreHealth) Follow(result);
@@ -99,34 +129,36 @@ public sealed class Cycle(Settings cfg, History state, TimeProvider clock, IPref
             var scan = Do(new(Job.CheckDisk, v.Id));
             stop = RestartBarrier(scan) || scan.Status == Outcome.Failed || !preview && scan.Health == Health.Unknown && scan.Status != Outcome.Deferred;
         }
+        // A restart, offline check or interrupted step still owed holds the Windows and disk repairs. TRIM, defragmentation,
+        // cleanup, Defender scans and restore points do not depend on them, so they still run.
         if (stop)
-        {
             results.Add(new(new(Job.ScanHealth), Outcome.Deferred, Health.Unknown, "Verify file system, interrupted operations or pending restart first."));
-            return results;
-        }
-        var lastScan = state.Get(new(Job.ScanHealth)).Last;
-        string? RepairReason() => RestoreSchedule.Reason(cfg, state, inventory, lastScan, Now(), clock.LocalTimeZone);
-        string? reason = RepairReason();
-        if (reason == null && Due(Job.ScanHealth, cfg.ScanHealthDays))
+        else
         {
-            lastScan = Do(new(Job.ScanHealth));
-            if (RestartBarrier(lastScan)) return results;
-            reason = RepairReason();
+            var lastScan = state.Get(new(Job.ScanHealth)).Last;
+            string? RepairReason() => RestoreSchedule.Reason(cfg, state, inventory, lastScan, Now(), clock.LocalTimeZone);
+            string? reason = RepairReason();
+            if (reason == null && Due(Job.ScanHealth, cfg.ScanHealthDays))
+            {
+                lastScan = Do(new(Job.ScanHealth));
+                if (RestartBarrier(lastScan)) return results;
+                reason = RepairReason();
+            }
+            bool sfcHeld = Calendar.AutomaticHold(state.Get(new(Job.Sfc)), cfg, Now());
+            if (state.SfcOwed != null)
+            {
+                if (!sfcHeld) Do(new(Job.Sfc));
+            }
+            else if (reason != null) Follow(Do(new(Job.RestoreHealth), reason));
+            else if (Due(Job.Sfc, cfg.SfcDays)) Do(new(Job.Sfc));
+            if (results.Any(RestartBarrier)) return results;
         }
-        bool sfcHeld = Calendar.AutomaticHold(state.Get(new(Job.Sfc)), cfg, Now());
-        if (state.SfcOwed != null)
-        {
-            if (!sfcHeld) Do(new(Job.Sfc));
-        }
-        else if (reason != null) Follow(Do(new(Job.RestoreHealth), reason));
-        else if (Due(Job.Sfc, cfg.SfcDays)) Do(new(Job.Sfc));
-        if (results.Any(RestartBarrier)) return results;
         foreach (var v in inventory.Volumes.Where(v => v.Ntfs && v.CanTrim && Due(Job.Retrim, cfg.RetrimDays, v.Id)))
             if (RestartBarrier(Do(new(Job.Retrim, v.Id)))) return results;
         foreach (var v in inventory.Volumes.Where(v => v.Ntfs && v.CanDefrag && Due(Job.Defrag, cfg.DefragDays, v.Id)))
             if (RestartBarrier(Do(new(Job.Defrag, v.Id)))) return results;
         if (Due(Job.Cleanup, cfg.CleanupDays ?? cfg.WeeklyDays) && RestartBarrier(Do(new(Job.Cleanup)))) return results;
-        if (Due(Job.ComponentCleanup, cfg.ComponentCleanupDays) && RestartBarrier(Do(new(Job.ComponentCleanup)))) return results;
+        if (!stop && Due(Job.ComponentCleanup, cfg.ComponentCleanupDays) && RestartBarrier(Do(new(Job.ComponentCleanup)))) return results;
         // Only where Microsoft Defender is the antivirus in charge.
         bool defender = inventory.Checks.Any(e => e.Module == "Defender" && e.Health is Health.Healthy or Health.Warning);
         // A full scan covers what a quick one would, so only one of them runs.

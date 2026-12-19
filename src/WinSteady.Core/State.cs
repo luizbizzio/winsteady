@@ -34,10 +34,16 @@ public sealed class History
         foreach (var group in Trends.Where(e => e.Module is "Disk" or "SMART").GroupBy(e => (e.Module, e.Source, e.Target)))
         {
             var risk = group.Where(e => e.Health == Health.Critical).MaxBy(e => e.Observed);
-            if (risk != null && !group.Any(e => e.Health == Health.Healthy && e.Observed > risk.Observed && e.Observed <= now))
+            if (risk != null && !group.Any(e => Clears(e, risk) && e.Observed > risk.Observed && e.Observed <= now))
                 yield return risk;
         }
     }
+    // A later reading from the same provider that settles a critical one. Device counters are never "healthy" (no
+    // universal threshold), so for them a non-critical reading with every counter the critical one had is enough.
+    // Missing telemetry settles nothing.
+    public static bool Clears(Evidence e, Evidence risk) => e.Health == Health.Healthy ||
+        e.Module == "SMART" && e.Health is Health.Warning or Health.Unknown && e.Metrics is { Count: > 0 } metrics &&
+        (risk.Metrics ?? []).Keys.All(metrics.ContainsKey);
 
     public void ClearVisibleHistory(DateTimeOffset now)
     {
@@ -74,7 +80,9 @@ public sealed class History
         if (boot > now) return;
         foreach (var stamp in Jobs.Values)
         {
-            if (stamp.Last is not { Status: Outcome.PendingRestart } pending || pending.Action.Job == Job.BootCheck ||
+            // An interrupted step is cleared the same way: after a full boot its tool is certainly no longer running, and
+            // leaving it would hold the Windows and disk repairs until someone reviewed it.
+            if (stamp.Last is not { Status: Outcome.PendingRestart or Outcome.Interrupted } pending || pending.Action.Job == Job.BootCheck ||
                 pending.Action.Job == Job.CheckDisk && Offline.ContainsKey(pending.Action.Target) ||
                 pending.Ended == null || pending.Ended >= boot) continue;
             // A later full boot allows another assessment, never a success stamp.
@@ -89,6 +97,9 @@ public sealed class History
     }
     public void Record(Result result, TimeZoneInfo zone, Settings cfg)
     {
+        // The clock can move back during a long job (a time sync after a wrong startup time). An end before the start
+        // would make the saved history invalid and stop every later run.
+        if (result.Ended < result.Started) result = result with { Ended = result.Started };
         var time = result.Ended ?? throw new InvalidDataException();
         var action = result.Action;
         var stamp = Get(action);
@@ -153,7 +164,24 @@ public sealed class SecureStore(string root) : IJournal
         string path = PathOf(name);
         CheckPath(path);
         if (new FileInfo(path).Length > 16 * 1024 * 1024) throw new InvalidDataException("State exceeds limit");
-        return Wire.Read<T>(File.ReadAllText(path));
+        if (name != "settings.json") return Wire.Read<T>(File.ReadAllText(path));
+        // Damaged or invalid settings would stop every scheduled run. The copy from the previous save stands in until the
+        // next save, and with no usable copy the defaults do: maintenance on the default schedule beats none at all.
+        foreach (string file in new[] { path, path + ".last" })
+        {
+            try
+            {
+                if (file != path && !File.Exists(file)) continue;
+                CheckPath(file);
+                if (new FileInfo(file).Length > 16 * 1024 * 1024) continue;
+                var value = Wire.Read<T>(File.ReadAllText(file));
+                if (value is Settings settings) settings.Validate();
+                return value;
+            }
+            catch (Exception e) when (e is InvalidDataException or System.Text.Json.JsonException) { }
+        }
+        if (new Settings() is T defaults) return defaults;
+        throw new InvalidDataException("Invalid WinSteady configuration or unsupported version.");
     }
     public void Put<T>(string name, T value)
     {
@@ -178,9 +206,28 @@ public sealed class SecureStore(string root) : IJournal
         if (File.Exists(PathOf("operation.json"))) throw new InvalidDataException("Interrupted operation. Reconcile before continuing.");
         return Validated();
     }
+    // A damaged history (a disk error, or a file cut short) would stop every scheduled run for good. The copy kept by the
+    // previous save is one step older and is used instead; the next save replaces the damaged file.
     History Validated()
     {
-        var h = Read<History>("history.json");
+        static bool Damaged(Exception e) => e is InvalidDataException or System.Text.Json.JsonException or ArgumentException;
+        string last = PathOf("history.json") + ".last";
+        try { return Check(Read<History>("history.json")); }
+        catch (Exception e) when (Damaged(e) && File.Exists(last))
+        {
+            History? older = null;
+            try
+            {
+                CheckPath(last);
+                if (new FileInfo(last).Length <= 16 * 1024 * 1024) older = Check(Wire.Read<History>(File.ReadAllText(last)));
+            }
+            catch (Exception other) when (Damaged(other)) { }
+            if (older == null) throw;
+            return older;
+        }
+    }
+    static History Check(History h)
+    {
         static bool Invalid(Result r) => r == null || r.Action == null || !Enum.IsDefined(r.Action.Job) ||
             string.IsNullOrWhiteSpace(r.Action.Target) || r.Id == Guid.Empty || r.Ended == null ||
             r.Ended < r.Started || r.Status == Outcome.Running || r.Detail == null;
@@ -219,6 +266,30 @@ public sealed class SecureStore(string root) : IJournal
                 Status = Outcome.Interrupted,
                 Health = Health.Unknown,
                 Detail = "Interrupted. Outcome unverified. Review Windows logs before a supervised retry."
+            };
+            h.Record(done, TimeZoneInfo.Local, cfg);
+            if (op.Action.Job == Job.RestoreHealth) h.SfcOwed = op.Started;
+        }
+        Commit(h);
+        return done;
+    }
+    // The scheduled run found a step that never finished: the PC lost power, was shut down or the task was stopped.
+    // Its tool is no longer running (the caller checked), so it is recorded as a failure and tried again after the
+    // usual backoff, instead of stopping all maintenance until someone reviews it. Caller holds the machine lock.
+    public Result? Abandon(Settings cfg, DateTimeOffset now)
+    {
+        if (!File.Exists(PathOf("operation.json"))) return null;
+        var op = Pending();
+        var h = Validated();
+        var done = h.Recent.SingleOrDefault(x => x.Id == op.Id);
+        if (done == null)
+        {
+            done = op with
+            {
+                Ended = now < op.Started ? op.Started : now,
+                Status = Outcome.Failed,
+                Health = Health.Unknown,
+                Detail = "Did not finish. The PC restarted or the task stopped. It is tried again later."
             };
             h.Record(done, TimeZoneInfo.Local, cfg);
             if (op.Action.Job == Job.RestoreHealth) h.SfcOwed = op.Started;
