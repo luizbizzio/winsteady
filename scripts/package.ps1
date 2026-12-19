@@ -52,8 +52,6 @@ try {
     $notice|Set-Content "$out/THIRD-PARTY-NOTICES.txt" -Encoding UTF8
     $files=Get-ChildItem $out -Recurse -File
     $files|ForEach-Object {"$((Get-FileHash $_.FullName).Hash)  $($_.FullName.Substring($out.Length+1))"}|Set-Content "$out/manifest.sha256" -Encoding ASCII
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [IO.Compression.ZipFile]::CreateFromDirectory($out,"$outputRoot/WinSteady-Portable-$Architecture.zip")
     if($Installer){
         $pkg="$root/.build/inno.nupkg"
         if(!(Test-Path $pkg)){
@@ -61,6 +59,7 @@ try {
             Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/tools.innosetup/6.7.3/tools.innosetup.6.7.3.nupkg' -OutFile $pkg -UseBasicParsing
         }
         if((Get-FileHash $pkg).Hash -ne 'F780898E402FF80612CC8D9FCB8C6E02932BD1CB4C900FFDAA31F9341CFB49F4'){throw 'Compiler archive hash mismatch'}
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
         $tools="$root/.build/iscc-$([Guid]::NewGuid())"
         [IO.Compression.ZipFile]::ExtractToDirectory($pkg,$tools)
         $compiler="$tools/tools/ISCC.exe"
