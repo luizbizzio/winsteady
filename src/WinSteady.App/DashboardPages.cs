@@ -1244,7 +1244,7 @@ public partial class MainWindow
         if (backend.Installed || DesignMode)
         {
             ShellSwitch("RunAtLogon", "Start with Windows", "Opens WinSteady when you sign in.", "\uE7E8", shell.RunAtLogon, (s, on) => s with { RunAtLogon = on }, startup);
-            var minimized = ShellSwitch("StartMinimized", "Start minimized", "When Windows starts it, WinSteady opens in the tray instead of a window.", "\uE921", shell.StartMinimized, (s, on) => s with { StartMinimized = on }, startup);
+            var minimized = ShellSwitch("StartMinimized", "Start minimized", "WinSteady opens in the tray instead of a window.", "\uE921", shell.StartMinimized, (s, on) => s with { StartMinimized = on }, startup);
             minimized.IsEnabled = shell.RunAtLogon && !UserMode;
             dependsOnStartup = () => minimized.IsEnabled = shell.RunAtLogon && !UserMode;
         }

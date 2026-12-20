@@ -25,6 +25,7 @@ public class Readiness
                 var portable = new MainWindow(new FixtureDashboard(installed: false));
                 CheckPortableCommands(portable);
                 portable.Close();
+                CheckQuietStart();
                 CheckPresentationCatalog();
                 var window = new WinSteady.App.MainWindow();
                 string title = window.Title;
@@ -44,6 +45,20 @@ public class Readiness
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         Assert.Equal("WinSteady", await complete.Task.WaitAsync(TimeSpan.FromSeconds(90)));
+    }
+
+    // Start minimized covers every opening, by hand or by Windows. The windows that were asked for are shown.
+    static void CheckQuietStart()
+    {
+        var ordinary = new MainWindow(new FixtureDashboard());
+        Assert.True(ordinary.StartsQuietly());
+        ordinary.Close();
+        var userMode = new MainWindow(new FixtureDashboard()) { UserModeChosen = true };
+        Assert.False(userMode.StartsQuietly());
+        userMode.Close();
+        var handoff = new MainWindow(new FixtureDashboard()) { OpenedByHandoff = true };
+        Assert.False(handoff.StartsQuietly());
+        handoff.Close();
     }
 
     static void CheckPortableCommands(MainWindow window)

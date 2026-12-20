@@ -159,7 +159,7 @@ public partial class App
         if (!Equals(pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier)), identity.User))
             throw new UnauthorizedAccessException("Elevation requires the same Windows account.");
         var state = await GuiHandoff.ReadState(pipe, wait.Token);
-        var window = new MainWindow { IsEnabled = false, Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
+        var window = new MainWindow { IsEnabled = false, Opacity = 0, ShowActivated = false, ShowInTaskbar = false, OpenedByHandoff = true };
         window.RestoreNavigation(state);
         try
         {

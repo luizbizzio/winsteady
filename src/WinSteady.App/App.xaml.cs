@@ -39,7 +39,7 @@ public partial class App : Application
                 Shutdown();
                 return;
             }
-            var window = new MainWindow { BackgroundStart = e.Args is ["--background"], UserModeChosen = e.Args is ["--user-mode"] };
+            var window = new MainWindow { UserModeChosen = e.Args is ["--user-mode"] };
 #if !WINSTEADY_DESIGN_PREVIEW
             MainWindow = window;
             window.Closed += (_, _) => Shutdown();

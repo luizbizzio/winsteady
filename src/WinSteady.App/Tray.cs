@@ -15,7 +15,6 @@ public partial class MainWindow
     // What the background task is doing, for the tooltip and the menu.
     string? maintenanceStep;
     bool exitRequested;
-    internal bool BackgroundStart { get; init; }
     // Started by Switch to user mode, so Start as administrator does not send it straight back.
     internal bool UserModeChosen { get; init; }
 
@@ -29,22 +28,42 @@ public partial class MainWindow
 #endif
     }
 
-    // First show of the window. Started by Windows in the background, it opens in the tray instead.
+    // The window that takes over from an ordinary one (Start as administrator) is shown at once: it was asked for.
+    internal bool OpenedByHandoff { get; init; }
+    // True while the first show hides the window again, so that is not taken for the window being opened.
+    bool settling;
+
+    // Started by hand or by Windows, with Start minimized on, the window opens in the tray. Not the first time after setup,
+    // when the welcome guide needs the window, and not for the window of a mode switch or an administrator handoff.
+    internal bool StartsQuietly()
+    {
+        bool setupDone = true;
+        try { setupDone = backend.ReadSetupDone(); } catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { }
+        return shell.StartMinimized && setupDone && !UserModeChosen && !OpenedByHandoff;
+    }
+
+    // First show of the window. Started in the background it opens in the tray instead.
     internal void ShowFirst()
     {
         ApplyTray();
-        bool setupDone = true;
-        try { setupDone = backend.ReadSetupDone(); } catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { }
-        bool quiet = BackgroundStart && shell.StartMinimized && setupDone;
-        if (!quiet) { Show(); return; }
+        if (!StartsQuietly()) { Show(); return; }
         if (shell.TrayIcon)
         {
-            ShowInTaskbar = false;
-            WindowState = WindowState.Minimized;
-            Show();
-            Hide();
-            ShowInTaskbar = true;
-            WindowState = WindowState.Normal;
+            // The window is shown for an instant to be created, never activated, and hidden again. That show is not an
+            // opening: Start as administrator asks only when the window is opened from the tray.
+            settling = true;
+            try
+            {
+                ShowActivated = false;
+                ShowInTaskbar = false;
+                WindowState = WindowState.Minimized;
+                Show();
+                Hide();
+                ShowInTaskbar = true;
+                WindowState = WindowState.Normal;
+                ShowActivated = true;
+            }
+            finally { settling = false; }
         }
         else
         {

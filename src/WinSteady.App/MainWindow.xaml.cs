@@ -111,7 +111,7 @@ public partial class MainWindow : Window
         // Started in the tray at sign-in, it asks when the window is first opened.
         IsVisibleChanged += (_, _) =>
         {
-            if (askedElevation || UserModeChosen || !IsVisible || !shell.StartElevated || !backend.Installed || backend.Administrator || Application.Current is not App app) return;
+            if (settling || askedElevation || UserModeChosen || !IsVisible || !shell.StartElevated || !backend.Installed || backend.Administrator || Application.Current is not App app) return;
             Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
             {
                 // Busy now, so it asks the next time the window is shown.
@@ -810,7 +810,7 @@ public partial class MainWindow : Window
     // Cancelling the Windows prompt shows the normal window. True when the administrator window took over.
     internal async Task<bool> ElevateAtStart(App app)
     {
-        if (BackgroundStart || UserModeChosen || !shell.StartElevated || !backend.Installed || backend.Administrator || DesignMode) return false;
+        if (StartsQuietly() || UserModeChosen || !shell.StartElevated || !backend.Installed || backend.Administrator || DesignMode) return false;
         askedElevation = true;
         try
         {

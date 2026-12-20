@@ -10,7 +10,7 @@
     <PublishTrimmed>false</PublishTrimmed>
     <PublishSingleFile>false</PublishSingleFile>
     <Deterministic>true</Deterministic>
-    <Version>1.0.1</Version>
+    <Version>1.0.3</Version>
     <Product>WinSteady</Product>
     <Company>Luiz Bizzio</Company>
     <Authors>Luiz Bizzio</Authors>
