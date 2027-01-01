@@ -1,0 +1,18 @@
+name: Translation error
+description: A text is wrong, unclear or still in English.
+labels:
+  - bug
+body:
+  - type: input
+    id: language
+    attributes:
+      label: Language
+      placeholder: Portuguese (Brazil)
+    validations:
+      required: true
+  - type: textarea
+    id: text
+    attributes:
+      label: What does it say, and what should it say?
+    validations:
+      required: true

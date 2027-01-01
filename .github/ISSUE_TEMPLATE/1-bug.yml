@@ -1,0 +1,31 @@
+name: Something is not working
+description: A bug, an error or a wrong result.
+labels:
+  - bug
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what happened instead. Screenshots help.
+    validations:
+      required: true
+  - type: input
+    id: check
+    attributes:
+      label: Check or repair
+      description: If the problem is in one. Use the name that the app shows.
+      placeholder: SFC
+  - type: textarea
+    id: info
+    attributes:
+      label: System info
+      description: 'In the app: **About → System info → Copy**. If the app does not open, write your Windows version.'
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Optional. Attach the file from **History → Export**. Read it first.
