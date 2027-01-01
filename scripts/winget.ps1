@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$Version,[string]$Repository='luizbizzio/win
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $id='luizbizzio.WinSteady'
-$schema='1.10.0'
+$schema='1.28.0'
 $out=Join-Path $root 'artifacts/winget'
 New-Item -ItemType Directory -Force $out | Out-Null
 $installers=foreach($arch in 'x64','arm64'){
