@@ -176,7 +176,7 @@ internal static class DashboardModel
     internal static Row[] Results(CommandResult command) => command.Data switch
     {
         IEnumerable<Result> results => results.Select(r => new Row(Presentation.JobLabel(r.Action.Job), r.Status.ToString(), r.Detail,
-            r.NativeCode is { } code ? Loc.T("Windows exit code {0}", code) : r.Permission)).ToArray(),
+            r.NativeCode is { } code ? Loc.T("Windows exit code {0}", Presentation.ExitCode(code)) : r.Permission)).ToArray(),
         Result result => Results(new CommandResult(new[] { result }, command.Code)),
         CleanupSummary cleanup => [new(Presentation.CleanupLabel(cleanup.Category.ToString()), "Estimate", Loc.T("{0} estimated · {1:N0} eligible files · {2:N0} skipped", Presentation.FileSize(cleanup.Estimated), cleanup.Candidates, cleanup.Skipped), cleanup.Detail)],
         Settings settings => SettingsRows(settings, MaintenanceCommands.Features),

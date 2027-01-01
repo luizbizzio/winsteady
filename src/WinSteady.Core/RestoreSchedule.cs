@@ -36,14 +36,19 @@ public static class RestoreSchedule
         var repair = history.Get(new(Job.RestoreHealth));
         string policy = cfg.RestoreHealthPolicy;
         if (!Valid(policy) || policy == ManualOnly || Calendar.AutomaticHold(repair, cfg, now) ||
-            history.SfcOwed != null || history.ImageNonRepairable || scan?.Health == Health.Critical ||
+            history.ImageNonRepairable || scan?.Health == Health.Critical ||
             history.Get(new(Job.ScanHealth)).Last?.Health == Health.Critical) return null;
+        // The SFC owed after a repair goes first. Once it has had its turn, whatever it found, it holds nothing that is due:
+        // SFC cannot succeed on a damaged store, so each would wait for the other for good.
+        if (history.SfcOwed is { } owed && !(history.Get(new(Job.Sfc)).Attempt >= owed)) return null;
         bool Fresh(DateTimeOffset at) => at <= now && now - at <= TimeSpan.FromDays(7) &&
             (repair.Success == null || at > repair.Success);
         if (scan is { Action.Job: Job.ScanHealth, Success: true, Health: Health.Warning, Ended: { } observed } && Fresh(observed))
             return "ScanHealth reported repairable corruption";
         if (PeriodicDue(cfg, repair, now, zone)) return "Scheduled RestoreHealth interval";
         if (policy != Smart) return null;
+        // A repair that worked and still left files SFC cannot fix is not repeated for a week.
+        if (history.SfcOwed != null && now - repair.Success < TimeSpan.FromDays(7)) return null;
 
         // A scan that cannot run three times in a row is a sign of damage by itself.
         var scanned = history.Get(new(Job.ScanHealth));
@@ -54,7 +59,8 @@ public static class RestoreSchedule
             return "DISM reported component store corruption";
         var sfc = history.Get(new(Job.Sfc));
         if (sfc.Last is { Status: Outcome.Failed, Health: Health.Warning, UnrepairedFiles: true, Ended: { } ended } &&
-            Fresh(ended) && !Calendar.AutomaticHold(sfc, cfg, now))
+            // Its latest verdict stands however old it is: with its tries used up it waits its interval, which can be longer than a week.
+            ended <= now && (repair.Success == null || ended > repair.Success) && !Calendar.AutomaticHold(sfc, cfg, now))
             return "SFC confirmed files it could not repair";
 
         foreach (var group in inventory.UpdateAttempts.Where(x => x.Update != Guid.Empty && Fresh(x.At)).GroupBy(x => x.Update))

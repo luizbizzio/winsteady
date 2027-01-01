@@ -137,8 +137,16 @@ public class Readiness
             Assert.Null(Find<Button>(window, "Action-restart-read"));
             Assert.Equal(fixture.Features.Restart, Find<ComboBox>(window, "RestartDays") != null);
             window.SelectPage("History");
+            // Nothing stopped midway, so nothing asks for a review.
+            Assert.Null(Find<Button>(window, "Action-reconcile-write"));
+            fixture.Journal = new(new(Job.Sfc), Outcome.Running, Health.Unknown, "") { Started = DateTimeOffset.UtcNow.AddHours(-1) };
+            window.SelectPage("History");
             Assert.NotNull(Find<Button>(window, "Action-reconcile-write"));
+            fixture.Journal = null;
             window.SelectPage("Settings");
+            // It covers opening by hand too, so it can be changed while Start with Windows is off.
+            Assert.False(Find<CheckBox>(window, "RunAtLogon")!.IsChecked);
+            Assert.True(Find<CheckBox>(window, "StartMinimized")!.IsEnabled);
             Assert.Null(Find<CheckBox>(window, "SettingsLock"));
             foreach (var page in Presentation.Pages)
             {
@@ -195,7 +203,8 @@ public class Readiness
             return new(0, [], settings);
         }
         public int ReadTheme() => 0;
-        public ShellPrefs ReadShell() => new(Language: "en-US");
+        public Result? Journal { get; set; }
+        public ShellPrefs ReadShell() => new(RunAtLogon: false, Language: "en-US");
         public void SaveTheme(int theme) { }
         public string Export(Summary summary, string path) => throw new InvalidOperationException();
     }

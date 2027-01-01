@@ -274,7 +274,7 @@ internal static class Readable
                 string last = parts.FirstOrDefault(p => p.StartsWith("Last attempted ", StringComparison.Ordinal)) is { } tried ? When(tried) : "";
                 string checkedAt = last.Length == 0 ? "" : " " + Loc.T("Last run {0}.", last);
                 if (outcome == "Repairable corruption.")
-                    return Say(Loc.T("Some Windows files are damaged and can be repaired.") + checkedAt, "The repair runs in a coming maintenance, or press Authorize to run it now.");
+                    return Say(Loc.T("Some Windows files are damaged and can be repaired.") + checkedAt, "The repair runs in a coming maintenance, or press Repair to run it now.");
                 return Say(Loc.T(outcome) + checkedAt);
             }
         }

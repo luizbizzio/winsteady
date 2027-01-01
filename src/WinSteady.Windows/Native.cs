@@ -161,11 +161,15 @@ internal static partial class Dism
         catch (Exception) { }
     }
     private static unsafe nint ProgressCallback => (nint)(delegate* unmanaged[Stdcall]<uint, uint, nint, void>)&Advance;
+    // DISM works, but it found no copy of the files to put back: not in Windows Update, or its download was refused or blocked.
+    internal static bool SourceMissing(int code) =>
+        unchecked((uint)code) is 0x800F081F or 0x800F0906 or 0x800F0907 or 0x800F0915 or 0x800F0954;
     internal static Result Execute(Request r, Settings cfg)
     {
         const string log = @"Logs\DISM\dism.log";
         Result Failure(int code) => new(r, code is 3010 or unchecked((int)0x80070BC2) ? Outcome.PendingRestart : Outcome.Failed,
-            Health.Unknown, "DISM did not verify completion. Review the servicing log.", code, code is 3010 or unchecked((int)0x80070BC2), log);
+            Health.Unknown, SourceMissing(code) ? "Windows could not find the files it needs for this repair. Install all Windows updates, restart the PC and try again."
+                : "DISM did not verify completion. Review the servicing log.", code, code is 3010 or unchecked((int)0x80070BC2), log);
         var elapsed = Stopwatch.StartNew();
         using var heartbeat = new Timer(_ => Native.Progress(
             $"DISM {r.Job} is still running ({elapsed.Elapsed.TotalMinutes:F1} min elapsed). Review the DISM log for progress."),

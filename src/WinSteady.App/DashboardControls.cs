@@ -329,7 +329,7 @@ public partial class MainWindow
         // Only what the summary line does not already say: further detail lines, a native exit code, a warning-level health result.
         var more = new List<UIElement>();
         foreach (var line in (result.Detail ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Skip(1)) more.Add(Text(line, 12, "Muted"));
-        if (result.NativeCode is { } code) more.Add(Text(Loc.T("Windows exit code {0}", code), 12, "Muted"));
+        if (result.NativeCode is { } code) more.Add(Text(Loc.T("Windows exit code {0}", Presentation.ExitCode(code)), 12, "Muted"));
         if (result.Health is Health.Warning or Health.Critical && result.Action.Job is Job.ScanHealth or Job.RestoreHealth or Job.Sfc or Job.CheckDisk)
             more.Add(Text(Loc.T("Result: {0}", Loc.T(Presentation.HealthLabel(result.Health))), 12, HealthStyle(result.Health).Ink));
         if (more.Count != 0) row.Children.Add(Disclosure("Details", () => Stack(more)));
@@ -417,7 +417,7 @@ public partial class MainWindow
             foreach (var row in result.Rows)
             {
                 panel.Children.Add(StatusTitle(row.Title, Presentation.OutcomeLabel(row.Status), ResultInk(row.Status)));
-                if (!string.IsNullOrWhiteSpace(row.Detail)) panel.Children.Add(Text(row.Detail, 13, "Muted", margin: new Thickness(0, 2, 0, 4)));
+                if (!string.IsNullOrWhiteSpace(row.Detail)) panel.Children.Add(Text(Readable.Detail(row.Detail), 13, "Muted", margin: new Thickness(0, 2, 0, 4)));
                 if (!string.IsNullOrWhiteSpace(row.Technical)) panel.Children.Add(Disclosure("Details", () => Text(row.Technical, 12, "Muted")));
             }
         }

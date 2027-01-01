@@ -56,7 +56,7 @@ Copyright: Copyright (c) 2026 Luiz Bizzio
 ShortDescription: Keeps Windows healthy, stable and reliable on its own.
 Description: |-
   WinSteady checks your PC and runs the repair tools Windows already has on a schedule: system file check (SFC), component scan and repair (DISM), disk scan (CHKDSK), SSD TRIM, Defender scans, temporary file cleanup and restore points.
-  It waits while the CPU is busy, keeps a plain history of every result, and adds no service, driver, account or telemetry.
+  It waits for mains power on a laptop, skips the hours you block, keeps a plain history of every result, and adds no service, driver, account or telemetry.
 Moniker: winsteady
 Tags:
 - windows

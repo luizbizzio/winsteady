@@ -56,6 +56,25 @@ internal static class UserMode
     {
         string path = Environment.ProcessPath ?? throw new InvalidOperationException();
         Install.Trusted(path);
+        DesktopShell().ShellExecute(path, "--user-mode", Path.GetDirectoryName(path)!, "open", 1);
+    }
+
+    // Opens a page of the project in the desktop user's own browser, never an elevated one. Throws when the shell cannot do it.
+    internal static void Open(string page)
+    {
+        if (!ProjectPage(page)) throw new InvalidOperationException("The update comes from an unexpected address.");
+        DesktopShell().ShellExecute(page, "", "", "open", 1);
+    }
+
+    internal static bool ProjectPage(string page)
+    {
+        const string project = "https://github.com/" + Updater.Repository;
+        return Uri.TryCreate(page, UriKind.Absolute, out var uri) && uri.AbsoluteUri == page &&
+            (page == project || page.StartsWith(project + "/", StringComparison.Ordinal) || page.StartsWith(project + "#", StringComparison.Ordinal));
+    }
+
+    static dynamic DesktopShell()
+    {
         var windows = (IShellWindows)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39"), true)!)!;
         object loc = 0, root = null!; // CSIDL_DESKTOP, and an empty root
         var desktop = (IServiceProvider)windows.FindWindowSW(ref loc, ref root, Desktop, out _, NeedDispatch);
@@ -63,8 +82,7 @@ internal static class UserMode
         var browser = (IShellBrowser)desktop.QueryService(ref topLevel, ref browserId);
         Guid dispatch = new("00020400-0000-0000-C000-000000000046");
         dynamic view = browser.QueryActiveShellView().GetItemObject(0, ref dispatch); // SVGIO_BACKGROUND
-        dynamic shell = view.Application;
-        shell.ShellExecute(path, "--user-mode", Path.GetDirectoryName(path)!, "open", 1);
+        return view.Application;
     }
 }
 #endif

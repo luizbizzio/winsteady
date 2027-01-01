@@ -142,6 +142,13 @@ internal static class Presentation
         "Inconclusive" => "Could not confirm", "NotApplicable" => "For information", _ => status
     };
 
+    // Windows error codes are known by their hexadecimal form (0x800F0915), the one to search for. Small exit codes stay as they are.
+    internal static string ExitCode(int code) => code < 0 ? $"0x{code:X8}" : code.ToString(CultureInfo.InvariantCulture);
+
+    // The latest run of some job stopped midway or waits for a restart.
+    internal static bool NeedsReview(IEnumerable<Result> history) => history.GroupBy(r => (r.Action.Job, r.Action.Target))
+        .Any(g => g.MaxBy(r => r.Started)!.Status is Outcome.Interrupted or Outcome.PendingRestart);
+
     internal static string JobLabel(Job job) => job switch
     {
         Job.ScanHealth => "Scan Windows components", Job.RestoreHealth => "Repair Windows components",

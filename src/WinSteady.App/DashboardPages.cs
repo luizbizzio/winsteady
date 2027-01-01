@@ -1124,11 +1124,13 @@ public partial class MainWindow
         }
         filters.SelectionChanged += (_, _) => { historyFilter = filters.SelectedIndex; Fill(); };
         Fill();
-        // A crash can leave only a private journal, with no published history yet.
-        if (backend.Installed && (backend.Administrator || all.Any(r => r.Status is Outcome.Interrupted or Outcome.PendingRestart)))
+        // Only while something waits for a review. A crash can leave only a private journal, with no published history yet.
+        // The same journal exists while a step is running, which is not an interruption.
+        var left = backend.Activity() == null ? backend.Journal : null;
+        if (backend.Installed && (left != null || Presentation.NeedsReview(operationHistory ?? summary?.History ?? [])))
         {
             var journal = new StackPanel();
-            if (backend.Journal is { } pending)
+            if (left is { } pending)
                 journal.Children.Add(Text(Presentation.JobLabel(pending.Action.Job) + " · " + Presentation.Time(pending.Started), 14, "WarnInk"));
             ActionRows(journal, a => a.Arguments is ["reconcile"]);
             PageBody.Children.Add(Category("journal", "Interrupted operations", "\uE81C", journal));
@@ -1217,7 +1219,7 @@ public partial class MainWindow
             PageBody.Children.Add(Category(key, title, glyph, panel));
         }
         Section("appearance", "Appearance", "\uE790", RowGroup([Aligned(WithIcon("\uE790", description), picker), Aligned(WithIcon("\uE774", languageText), language)]));
-        Action? dependsOnStartup = null;
+        Action? dependsOnTray = null;
         CheckBox ShellSwitch(string id, string name, string text, string glyph, bool on, Func<ShellPrefs, bool, ShellPrefs> change, List<UIElement> rows)
         {
             var box = new CheckBox { Style = (Style)FindResource("SettingsSwitch"), IsChecked = on, IsEnabled = !UserMode };
@@ -1229,7 +1231,7 @@ public partial class MainWindow
                 await SwitchSettled();
                 SetShell(change(shell, on));
                 // Only the switch that depends on another needs updating; rebuilding the page would stall the window.
-                dependsOnStartup?.Invoke();
+                dependsOnTray?.Invoke();
             }
             box.Checked += Changed;
             box.Unchecked += Changed;
@@ -1244,15 +1246,13 @@ public partial class MainWindow
         if (backend.Installed || DesignMode)
         {
             ShellSwitch("RunAtLogon", "Start with Windows", "Opens WinSteady when you sign in.", "\uE7E8", shell.RunAtLogon, (s, on) => s with { RunAtLogon = on }, startup);
-            var minimized = ShellSwitch("StartMinimized", "Start minimized", "WinSteady opens in the tray instead of a window.", "\uE921", shell.StartMinimized, (s, on) => s with { StartMinimized = on }, startup);
-            minimized.IsEnabled = shell.RunAtLogon && !UserMode;
-            dependsOnStartup = () => minimized.IsEnabled = shell.RunAtLogon && !UserMode;
+            // It covers every opening, by hand too, so it does not depend on Start with Windows.
+            ShellSwitch("StartMinimized", "Start minimized", "WinSteady opens in the tray instead of a window.", "\uE921", shell.StartMinimized, (s, on) => s with { StartMinimized = on }, startup);
         }
         ShellSwitch("TrayIcon", "Show tray icon", "Shows WinSteady in the notification area, with its status and quick actions.", "\uE977", shell.TrayIcon, (s, on) => s with { TrayIcon = on }, startup);
         var closeToTray = ShellSwitch("CloseToTray", "Minimize to tray when closed", "Closing the window keeps WinSteady running in the tray. Turn off to exit when you close it.", "\uE73F", shell.CloseToTray, (s, on) => s with { CloseToTray = on }, startup);
         closeToTray.IsEnabled = shell.TrayIcon && !UserMode;
-        var follows = dependsOnStartup;
-        dependsOnStartup = () => { follows?.Invoke(); closeToTray.IsEnabled = shell.TrayIcon && !UserMode; };
+        dependsOnTray = () => closeToTray.IsEnabled = shell.TrayIcon && !UserMode;
         // Like every setting here, only the administrator window changes it. A normal window then asks for elevation when it opens.
         if (backend.Installed || DesignMode)
             ShellSwitch("StartElevated", "Start as administrator", "Asks for administrator access each time WinSteady opens. Windows shows its prompt every time.", "\uE7EF", shell.StartElevated, (s, on) => s with { StartElevated = on }, startup);
@@ -1341,8 +1341,12 @@ public partial class MainWindow
                     status.Text = Loc.T("Version {0} · You are up to date.", backend.Version);
                 }
             }
-            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or InvalidOperationException or System.Text.Json.JsonException)
-            { status.Text = Loc.T("Could not reach GitHub. Try again later."); }
+            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or OperationCanceledException or InvalidOperationException or System.Text.Json.JsonException)
+            {
+                // With a number GitHub answered and refused. Without one there was no connection.
+                status.Text = Loc.T("Could not reach GitHub. Try again later.") +
+                    (ex is System.Net.Http.HttpRequestException { StatusCode: { } code } ? $" (HTTP {(int)code})" : "");
+            }
             finally { check.IsEnabled = !UserMode; }
         };
         install.Click += async (_, _) =>
@@ -1402,31 +1406,63 @@ public partial class MainWindow
     void OpenReleasePage(UpdateOffer offer, Action<string> report)
     {
         string page = Updater.ReleasePage(offer.Version);
-        // A browser is never started with administrator rights.
-        if (backend.Administrator) { report(Loc.T("Download version {0} from {1}", offer.Version, page)); return; }
-        try
-        {
-            using var launch = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(page) { UseShellExecute = true });
-            report(Loc.T("The release page for version {0} is open. Download WinSteady-Setup there and run it.", offer.Version));
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
-        { report(Loc.T("Download version {0} from {1}", offer.Version, page)); }
+        report(OpenPage(page) ? Loc.T("The release page for version {0} is open. Download WinSteady-Setup there and run it.", offer.Version)
+            : Loc.T("Download version {0} from {1}", offer.Version, page));
     }
 
-    // Startup checks metadata only. No package is fetched before the user chooses to update.
-    async Task AutoUpdateAsync()
+    // A page of the project in the browser of the signed-in user. A browser is never started with administrator rights, so the
+    // administrator window asks the desktop to open it. False when it could not, and the address is shown instead.
+    bool OpenPage(string uri)
     {
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(30));
-            if (!shell.AutoUpdate || currentSettings?.PauseDays > 0) return;
+#if !WINSTEADY_DESIGN_PREVIEW
+            if (backend.Administrator) { global::WinSteady.App.UserMode.Open(uri); return true; }
+#endif
+            using var launch = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri) { UseShellExecute = true });
+            return true;
+        }
+        // The desktop shell can be missing or belong to another account, and answers with many kinds of error.
+        catch (Exception) { return false; }
+    }
+
+    // Looks for a new version 30 seconds after opening and then once a day, as the app can stay in the tray for weeks.
+    // The time is read from the clock, so the hours the PC sleeps count too.
+    void WatchUpdates()
+    {
+        var next = DateTimeOffset.UtcNow.AddSeconds(30);
+        int failures = 0;
+        bool looking = false;
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        timer.Tick += async (_, _) =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            // A clock that was ahead and has been corrected must not put the next check months away.
+            if (next - now > TimeSpan.FromDays(1)) next = now;
+            if (looking || updating || now < next || !shell.AutoUpdate || currentSettings?.PauseDays > 0) return;
+            looking = true;
+            failures = await LookForUpdate() ? 0 : failures + 1;
+            next = DateTimeOffset.UtcNow + Updater.NextCheck(failures);
+            looking = false;
+        };
+        timer.Start();
+        Closed += (_, _) => timer.Stop();
+    }
+
+    // Reads metadata only. No package is fetched before the user chooses to update. False when GitHub did not answer.
+    async Task<bool> LookForUpdate()
+    {
+        try
+        {
             var offer = await backend.CheckForUpdate(CancellationToken.None);
-            if (offer == null || !shell.AutoUpdate || Updater.Declined(offer.Version) || updating) return;
+            // Said once per version, not every day.
+            if (offer == null || !shell.AutoUpdate || Updater.Declined(offer.Version) || updating || pendingUpdate?.Version == offer.Version) return true;
             pendingUpdate = offer;
             if (Page == "About") Render();
             tray?.ShowBalloonTip(5000, "WinSteady", Loc.T("Version {0} is available. You have {1}.", offer.Version, backend.Version), System.Windows.Forms.ToolTipIcon.None);
+            return true;
         }
-        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or InvalidOperationException or System.Text.Json.JsonException or System.IO.IOException or UnauthorizedAccessException or System.IO.InvalidDataException) { }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or OperationCanceledException or InvalidOperationException or System.Text.Json.JsonException or System.IO.IOException or UnauthorizedAccessException or System.IO.InvalidDataException) { return false; }
     }
 
     TextBlock CenteredText(string s) { var b = Text(s, 12, "Muted", margin: new Thickness(10, 0, 10, 0)); b.VerticalAlignment = VerticalAlignment.Center; return b; }
@@ -1458,11 +1494,7 @@ public partial class MainWindow
         }
         UIElement Link(string title, string detail, string icon, string label, string uri, string id) => Row(title, detail, icon, label, () =>
         {
-            if (DesignMode) return;
-            // A browser is never started with administrator rights.
-            if (backend.Administrator) { Announce(uri); return; }
-            try { using var launch = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri) { UseShellExecute = true }); }
-            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { Announce(uri); }
+            if (!DesignMode && !OpenPage(uri)) Announce(uri);
         }, id);
         Add(RowGroup([
             Link("GitHub repository", "github.com/" + Updater.Repository, "\uE943", "Open", repository, "OpenRepository"),

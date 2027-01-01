@@ -93,7 +93,34 @@ public sealed class History
                 Reboot = false,
                 Detail = "Full boot observed. Recheck required."
             };
+            // The list of past results says so too. A repair that only runs when needed would otherwise read "Restart required"
+            // long after the restart.
+            int listed = Recent.FindIndex(x => x.Id == pending.Id);
+            if (listed >= 0) Recent[listed] = stamp.Last;
         }
+    }
+    // A clock that was far ahead during a run leaves times in the future, and every routine and the schedule itself would
+    // wait for that date, which can be years away. With the clock right again, they count from now.
+    public void CorrectClock(DateTimeOffset now, TimeZoneInfo zone)
+    {
+        var limit = now.AddDays(1);
+        DateTimeOffset? Past(DateTimeOffset? at) => at > limit ? now : at;
+        Result Dated(Result r) => r.Started > limit || r.Ended > limit ? r with { Started = r.Started > limit ? now : r.Started, Ended = now } : r;
+        foreach (var stamp in Jobs.Values)
+        {
+            if (stamp.Success > limit) (stamp.Success, stamp.Day) = (now, Calendar.Day(now, zone));
+            stamp.Attempt = Past(stamp.Attempt);
+            stamp.Retry = Past(stamp.Retry);
+            if (stamp.Last is { } last) stamp.Last = Dated(last);
+        }
+        Recent = Recent.Select(Dated).ToList();
+        Trends.RemoveAll(e => e.Observed > limit);
+        RecoverySnapshot.RemoveAll(e => e.Observed > limit);
+        foreach (var key in Notices.Where(x => x.Value > limit).Select(x => x.Key).ToArray()) Notices.Remove(key);
+        SfcOwed = Past(SfcOwed);
+        if (LastCycle > limit) LastCycle = null;
+        if (LastRecovery > limit) LastRecovery = null;
+        if (LastBattery > limit) LastBattery = null;
     }
     public void Record(Result result, TimeZoneInfo zone, Settings cfg)
     {
@@ -126,7 +153,11 @@ public sealed class History
                 time.AddMinutes(new[] { 30, 120, 360 }[stamp.Failures - 1]);
         }
         // Completing the required scan and proving integrity are independent facts.
-        if (action.Job == Job.Sfc && (result.Success || result.Status == Outcome.Inconclusive) && result.Started >= SfcOwed)
+        // After a repair that failed (no internet, no repair files), one scan is enough, whatever it found. SFC cannot fix files
+        // from a damaged store, so waiting for it to succeed would keep the repair from ever being tried again.
+        bool repairFailed = Get(new(Job.RestoreHealth)).Last?.Status == Outcome.Failed;
+        if (action.Job == Job.Sfc && (result.Success || result.Status == Outcome.Inconclusive || result.Status == Outcome.Failed && repairFailed) &&
+            result.Started >= SfcOwed)
             SfcOwed = null;
         Jobs[Key(action)] = stamp;
         Recent.Add(result);
@@ -243,8 +274,9 @@ public sealed class SecureStore(string root) : IJournal
     public Result Pending()
     {
         var op = Read<Result>("operation.json");
+        // A start in the future is a clock that was wrong then. Refusing it would hold all maintenance until that date.
         if (op.Status != Outcome.Running || op.Id == Guid.Empty || op.Ended != null || op.Action == null || !Enum.IsDefined(op.Action.Job) ||
-           op.Started == default || op.Started > DateTimeOffset.UtcNow || string.IsNullOrWhiteSpace(op.Action.Target))
+           op.Started == default || string.IsNullOrWhiteSpace(op.Action.Target))
             throw new InvalidDataException("Invalid operation journal.");
         return op;
     }

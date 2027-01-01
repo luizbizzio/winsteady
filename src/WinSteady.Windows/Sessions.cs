@@ -271,6 +271,10 @@ internal sealed partial class Sessions(Settings config, History? state = null, S
         receipt.Marker is { Length: > 0 } && boot.Length > 0 && boot != receipt.PriorBoot &&
         eventAt >= receipt.Time && eventAt < bootAt && values.Contains(receipt.Marker, StringComparer.Ordinal);
 
+    // A requested restart is waited for a week. Its event can be gone (a cleaner that empties the Windows logs) or the person
+    // kept the PC on, and scheduled restarts would otherwise never come back. Every other rule still applies.
+    internal static bool Awaited(RestartReceipt receipt, DateTimeOffset now) => (now - receipt.Time).Duration() < TimeSpan.FromDays(7);
+
     static string? VerifiedRestartBoot(RestartReceipt receipt, DateTimeOffset now)
     {
         var boot = Boot(now);
@@ -306,12 +310,15 @@ internal sealed partial class Sessions(Settings config, History? state = null, S
             if (receipt.PriorBoot != null && receipt.ObservedBoot == null)
             {
                 var observed = VerifiedRestartBoot(receipt, now);
-                if (observed == null) return new(Permit.Defer, "Previous restart requires a verified full boot and matching Windows request event.");
-                var recovered = new Decision(Permit.Defer, "Verified Windows restart and full boot. A new restart is not due.");
-                var verified = receipt with { Decision = recovered, ObservedBoot = observed };
-                store.Put(VerifiedReceiptFile, verified);
-                store.Put(ReceiptFile, verified);
-                return recovered;
+                if (observed == null && Awaited(receipt, now)) return new(Permit.Defer, "Previous restart requires a verified full boot and matching Windows request event.");
+                if (observed != null)
+                {
+                    var recovered = new Decision(Permit.Defer, "Verified Windows restart and full boot. A new restart is not due.");
+                    var verified = receipt with { Decision = recovered, ObservedBoot = observed };
+                    store.Put(VerifiedReceiptFile, verified);
+                    store.Put(ReceiptFile, verified);
+                    return recovered;
+                }
             }
         }
         if(history.Notices.TryGetValue("restart-cancel",out var prior) && Calendar.Day(prior,TimeZoneInfo.Local)>=Calendar.Day(now,TimeZoneInfo.Local))

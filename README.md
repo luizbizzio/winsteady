@@ -26,7 +26,7 @@ Or download the installer from the [latest release](https://github.com/luizbizzi
 
 - **Health check:** drives, Windows files, updates, Defender, recovery and power, with the fix one click away.
 - **Daily maintenance:** system file check, component repair, disk scan, TRIM, Defender scans, cleanup and restore points.
-- **Out of your way:** waits while the CPU is busy, skips the hours you block, runs from the tray.
+- **Out of your way:** waits for mains power on a laptop, skips the hours you block, runs from the tray.
 - **History:** every result by day, with a report you can share.
 - **For every account:** anyone sees the status, only administrators change settings.
 - **103 languages**, light and dark.

@@ -103,15 +103,16 @@ public partial class MainWindow : Window
             bool setupDone = true;
             try { setupDone = backend.ReadSetupDone(); } catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { }
             if (!setupDone && (backend.Installed || DesignMode)) ShowWelcome();
-            if (shell.AutoUpdate && backend.Installed && !DesignMode) _ = AutoUpdateAsync();
+            if (backend.Installed && !DesignMode) WatchUpdates();
         };
 #if !WINSTEADY_DESIGN_PREVIEW
-        // Start as administrator asks once, the first time the window is shown. Started in the tray, that is when it is opened.
-        // Cancelling the Windows prompt leaves the normal window.
-        // Started in the tray at sign-in, it asks when the window is first opened.
-        IsVisibleChanged += (_, _) =>
+        // Start as administrator asks once, the first time the window is really on screen. Started in the tray, or minimized
+        // on the taskbar without a tray icon, that is when it is opened. Cancelling the Windows prompt leaves the normal window.
+        IsVisibleChanged += (_, _) => AskElevation();
+        StateChanged += (_, _) => AskElevation();
+        void AskElevation()
         {
-            if (settling || askedElevation || UserModeChosen || !IsVisible || !shell.StartElevated || !backend.Installed || backend.Administrator || Application.Current is not App app) return;
+            if (askedElevation || UserModeChosen || !IsVisible || WindowState == WindowState.Minimized || !shell.StartElevated || !backend.Installed || backend.Administrator || Application.Current is not App app) return;
             Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
             {
                 // Busy now, so it asks the next time the window is shown.
@@ -119,7 +120,7 @@ public partial class MainWindow : Window
                 askedElevation = true;
                 _ = Elevate(app);
             });
-        };
+        }
 #endif
         void SystemAppearanceChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args) => ApplyTheme();
         Closed += (_, _) => { active?.Cancel(); SystemParameters.StaticPropertyChanged -= SystemAppearanceChanged; };

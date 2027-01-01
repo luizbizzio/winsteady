@@ -129,6 +129,8 @@ public sealed class Engine(Settings cfg)
             return [];
         }
         var now = DateTimeOffset.UtcNow;
+        // Not while the clock itself is behind, as after a flat battery: it cannot be earlier than this program.
+        if (now > File.GetLastWriteTimeUtc(Install.Cli)) h.CorrectClock(now, TimeZoneInfo.Local);
         // Pause, AC-only and the blocked period apply to the automatic run. A manual Run ignores them.
         if (scheduled && Gate.Reason(config, now, TimeZoneInfo.Local, PowerState.OnBattery()) != null) return [];
         if (scheduled && h.LastCycle is { } last)

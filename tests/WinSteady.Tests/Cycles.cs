@@ -25,8 +25,115 @@ public class Cycles : IPreflight, IJournal, IExecutor
         Assert.Equal(new[] { Job.RestoreHealth, Job.Sfc }, calls);
         Assert.True(h.Get(new(Job.RestoreHealth)).Success > old);
     }
+    // DISM could not get its files (no internet) and SFC could not fix anything from the damaged store. The repair is
+    // tried again on its own backoff, or Windows would stay damaged even after the connection is back.
+    [Fact]
+    public void FailedRepairIsTriedAgainWhenTheFollowingSfcFailsToo()
+    {
+        Recent(Job.Cleanup);
+        scan = Health.Warning;
+        fail = sfcFails = true;
+        Engine().Run(new());
+        Assert.Equal([Job.ScanHealth, Job.RestoreHealth, Job.Sfc], calls);
+        Assert.Null(h.SfcOwed);
+        calls.Clear();
+        h.Get(new(Job.RestoreHealth)).Retry = h.Get(new(Job.Sfc)).Retry = DateTimeOffset.UtcNow.AddSeconds(-1);
+        fail = sfcFails = false;
+        Engine().Run(new());
+        Assert.Equal([Job.RestoreHealth, Job.Sfc], calls);
+    }
+    // After a repair that worked, the files still owe a clean scan.
+    [Fact]
+    public void FailedSfcAfterAGoodRepairStaysOwed()
+    {
+        Recent(Job.Cleanup);
+        scan = Health.Warning;
+        sfcFails = true;
+        Engine().Run(new());
+        Assert.NotNull(h.SfcOwed);
+    }
+    // New damage found after that repair does not wait for the clean scan, which cannot come from a damaged store.
+    [Fact]
+    public void NewDamageIsRepairedWhileAnSfcIsOwed()
+    {
+        Recent(Job.Cleanup);
+        scan = Health.Warning;
+        sfcFails = true;
+        Engine().Run(new());
+        calls.Clear();
+        var now = DateTimeOffset.UtcNow.AddSeconds(1);
+        h.Record(new(new(Job.ScanHealth), Outcome.Completed, Health.Warning, "") { Started = now, Ended = now }, TimeZoneInfo.Local, Old);
+        h.Get(new(Job.Sfc)).Retry = DateTimeOffset.UtcNow.AddSeconds(-1);
+        var later = new Later();
+        new Cycle(Old, h, later, this, this, this).Run(new() { Captured = later.GetUtcNow() });
+        Assert.Equal([Job.RestoreHealth, Job.Sfc], calls);
+    }
+    // After the restart a repair asked for, the SFC it owes runs before anything repeats the repair.
+    [Fact]
+    public void TheOwedSfcGoesFirstAfterTheRestart()
+    {
+        Recent(Job.Cleanup);
+        scan = Health.Warning;
+        var now = DateTimeOffset.UtcNow;
+        h.Record(new(new(Job.ScanHealth), Outcome.Completed, Health.Warning, "") { Started = now.AddHours(-4), Ended = now.AddHours(-4) }, TimeZoneInfo.Local, Old);
+        h.Record(new(new(Job.RestoreHealth), Outcome.PendingRestart, Health.Unknown, "", Reboot: true) { Started = now.AddHours(-3), Ended = now.AddHours(-3) }, TimeZoneInfo.Local, Old);
+        h.SfcOwed = now.AddHours(-3);
+        h.ConfirmBoot(now.AddHours(-1), now);
+        Engine().Run(new());
+        Assert.Equal(Job.Sfc, calls[0]);
+    }
+    // With its tries used up, SFC waits an interval longer than a week. Its verdict still calls for the repair then.
+    [Fact]
+    public void AnOldSfcVerdictStillCallsForTheRepair()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var verdict = new Result(new(Job.Sfc), Outcome.Failed, Health.Warning, "") { Started = now.AddDays(-15), Ended = now.AddDays(-15), UnrepairedFiles = true };
+        var config = Old with { SfcDays = 14, ScanHealthDays = 0, RetryLimit = 0 };
+        h.Record(verdict, TimeZoneInfo.Local, config);
+        Assert.Equal("SFC confirmed files it could not repair", RestoreSchedule.Reason(config, h, new(), null, now, TimeZoneInfo.Local));
+        Assert.Null(RestoreSchedule.Reason(config, h, new(), null, now.AddDays(-10), TimeZoneInfo.Local));
+    }
+    sealed class Later : TimeProvider { public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow.AddMinutes(1); }
+    // A repair that finished after a restart does not read "Restart required" for the rest of the year.
+    [Fact]
+    public void AFullBootSettlesTheHistoryTooNotOnlyTheSchedule()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var repair = new Result(new(Job.RestoreHealth), Outcome.PendingRestart, Health.Unknown, "", Reboot: true) { Started = now.AddHours(-3), Ended = now.AddHours(-2) };
+        h.Record(repair, TimeZoneInfo.Local, Old);
+        h.ConfirmBoot(now.AddHours(-1), now);
+        var listed = Assert.Single(h.Recent);
+        Assert.Equal((repair.Id, Outcome.Skipped), (listed.Id, listed.Status));
+        Assert.Equal(h.Get(repair.Action).Last, listed);
+    }
+    // A run while the clock was years ahead must not stop maintenance until that date.
+    [Fact]
+    public void TimesFromAWrongClockCountFromNow()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var ahead = now.AddDays(900);
+        Recent(Job.Cleanup);
+        var kept = h.Get(new(Job.Cleanup)).Success;
+        h.Record(new(new(Job.Sfc), Outcome.Completed, Health.Healthy, "") { Started = ahead, Ended = ahead }, TimeZoneInfo.Local, Old);
+        h.Record(new(new(Job.ScanHealth), Outcome.Failed, Health.Unknown, "") { Started = ahead, Ended = ahead }, TimeZoneInfo.Local, Old);
+        h.LastCycle = h.LastRecovery = ahead;
+        h.Trends.Add(new("Disk", "x", Health.Critical, "s", "d", ahead));
+        h.CorrectClock(now, TimeZoneInfo.Local);
+        Assert.Null(h.LastCycle);
+        Assert.Null(h.LastRecovery);
+        Assert.Empty(h.CriticalHolds(now));
+        Assert.Equal(now, h.Get(new(Job.Sfc)).Success);
+        Assert.Equal(kept, h.Get(new(Job.Cleanup)).Success);
+        Assert.All(h.Recent, r => Assert.True(r.Ended <= now && r.Started <= r.Ended));
+        Assert.False(Calendar.AutomaticHold(h.Get(new(Job.ScanHealth)), Old, now));
+        // A clock a few hours off, as in a PC shared with another system, is left alone.
+        h.LastCycle = now.AddHours(5);
+        h.CorrectClock(now, TimeZoneInfo.Local);
+        Assert.NotNull(h.LastCycle);
+    }
     readonly History h = new();
     readonly List<Job> calls = [];
+    bool sfcFails;
     Health scan = Health.Healthy;
     bool fail;
     public Safety Inspect(Request r) => new(true, false, true, false, false, true, false, false);
@@ -35,6 +142,7 @@ public class Cycles : IPreflight, IJournal, IExecutor
     public Result Execute(Request r, Settings cfg)
     {
         calls.Add(r.Job);
+        if (r.Job == Job.Sfc && sfcFails) return new(r, Outcome.Failed, Health.Warning, "") { UnrepairedFiles = true };
         return new(r, r.Job == Job.RestoreHealth && fail ? Outcome.Failed : Outcome.Completed, r.Job == Job.ScanHealth ? scan : Health.Healthy, "");
     }
     // The behaviour these tests were written against, independent of what a new install turns on.

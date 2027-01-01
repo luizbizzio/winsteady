@@ -145,11 +145,11 @@ public sealed class Cycle(Settings cfg, History state, TimeProvider clock, IPref
                 reason = RepairReason();
             }
             bool sfcHeld = Calendar.AutomaticHold(state.Get(new(Job.Sfc)), cfg, Now());
-            if (state.SfcOwed != null)
+            if (reason != null) Follow(Do(new(Job.RestoreHealth), reason));
+            else if (state.SfcOwed != null)
             {
                 if (!sfcHeld) Do(new(Job.Sfc));
             }
-            else if (reason != null) Follow(Do(new(Job.RestoreHealth), reason));
             else if (Due(Job.Sfc, cfg.SfcDays)) Do(new(Job.Sfc));
             if (results.Any(RestartBarrier)) return results;
         }

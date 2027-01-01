@@ -30,10 +30,6 @@ public partial class MainWindow
 
     // The window that takes over from an ordinary one (Start as administrator) is shown at once: it was asked for.
     internal bool OpenedByHandoff { get; init; }
-    // True while the first show hides the window again, so that is not taken for the window being opened.
-#pragma warning disable CS0414 // Read only where Start as administrator exists, not in the design preview.
-    bool settling;
-#pragma warning restore CS0414
 
     // Started by hand or by Windows, with Start minimized on, the window opens in the tray. Not the first time after setup,
     // when the welcome guide needs the window, and not for the window of a mode switch or an administrator handoff.
@@ -51,21 +47,16 @@ public partial class MainWindow
         if (!StartsQuietly()) { Show(); return; }
         if (shell.TrayIcon)
         {
-            // The window is shown for an instant to be created, never activated, and hidden again. That show is not an
-            // opening: Start as administrator asks only when the window is opened from the tray.
-            settling = true;
-            try
-            {
-                ShowActivated = false;
-                ShowInTaskbar = false;
-                WindowState = WindowState.Minimized;
-                Show();
-                Hide();
-                ShowInTaskbar = true;
-                WindowState = WindowState.Normal;
-                ShowActivated = true;
-            }
-            finally { settling = false; }
+            // The window is shown for an instant to be created, minimized and never activated, and hidden again. That show is
+            // not an opening: Start as administrator asks only when the window is opened from the tray.
+            ShowActivated = false;
+            ShowInTaskbar = false;
+            WindowState = WindowState.Minimized;
+            Show();
+            Hide();
+            ShowInTaskbar = true;
+            WindowState = WindowState.Normal;
+            ShowActivated = true;
         }
         else
         {

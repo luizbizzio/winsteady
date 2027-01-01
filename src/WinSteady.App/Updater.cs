@@ -90,6 +90,52 @@ internal static class Updater
     internal static async Task<UpdateOffer?> CheckAsync(string current, CancellationToken cancel)
     {
         using var client = Client();
+        return await CheckAsync(client, current, cancel);
+    }
+
+    // GitHub limits the release list for everyone behind the same address (60 requests an hour), and some networks block it.
+    // The address of the latest release has no such limit, so it stands in when the list does not answer.
+    internal static async Task<UpdateOffer?> CheckAsync(HttpClient client, string current, CancellationToken cancel)
+    {
+        async Task<UpdateOffer?> Within(Func<CancellationToken, Task<UpdateOffer?>> look)
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            limit.CancelAfter(TimeSpan.FromSeconds(30));
+            return await look(limit.Token);
+        }
+        try { return await Within(token => FromList(client, current, token)); }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or KeyNotFoundException ||
+            ex is OperationCanceledException && !cancel.IsCancellationRequested)
+        { return await Within(token => FromLatest(client, current, token)); }
+    }
+
+    static async Task<UpdateOffer?> FromLatest(HttpClient client, string current, CancellationToken cancel)
+    {
+        // The redirect itself is the answer. It is read, never followed.
+        using var response = await client.GetAsync(new Uri($"https://github.com/{Repository}/releases/latest"), HttpCompletionOption.ResponseHeadersRead, cancel);
+        string version = LatestVersion(response.Headers.Location) ?? throw new HttpRequestException("The update server returned an invalid redirect.", null, response.StatusCode);
+        if (!IsNewer(current, version)) return null;
+        string files = $"https://github.com/{Repository}/releases/download/v{version}/";
+        return new(version, new(files + PackageName), new(files + ChecksumName));
+    }
+
+    // Only this repository's own release page, for a plain version.
+    internal static string? LatestVersion(Uri? location)
+    {
+        string prefix = $"https://github.com/{Repository}/releases/tag/v";
+        if (location is not { IsAbsoluteUri: true } || !location.AbsoluteUri.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        string version = location.AbsoluteUri[prefix.Length..];
+        return ValidVersion(version) && !version.Contains('-') ? version : null;
+    }
+
+    // Once a day. A try that failed, as right after signing in with no network yet, is repeated sooner.
+    internal static TimeSpan NextCheck(int failures) => failures switch
+    {
+        <= 0 => TimeSpan.FromDays(1), 1 => TimeSpan.FromMinutes(10), 2 => TimeSpan.FromHours(1), _ => TimeSpan.FromHours(4)
+    };
+
+    static async Task<UpdateOffer?> FromList(HttpClient client, string current, CancellationToken cancel)
+    {
         // Not /releases/latest: that one hides preview releases, which preview users need.
         using var response = await GetAsync(client, new Uri($"https://api.github.com/repos/{Repository}/releases?per_page=20"), HttpCompletionOption.ResponseContentRead, cancel);
         response.EnsureSuccessStatusCode();
