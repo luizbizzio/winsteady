@@ -500,8 +500,7 @@ public partial class MainWindow
             };
             if (days == 0) continue;
             var last = results.Where(r => r.Action.Job == routine.Job && r.Success).OrderByDescending(r => r.Started).FirstOrDefault();
-            var dueAt = last == null ? DateTimeOffset.MinValue : (last.Ended ?? last.Started).AddDays(days);
-            if (next == null || dueAt.LocalDateTime.Date <= next.Value.LocalDateTime.Date)
+            if (last == null || next == null || WinSteady.Core.Calendar.DaysSince(last.Ended ?? last.Started, next.Value, TimeZoneInfo.Local, cfg) >= days)
                 due.Add(Loc.T(routine.Job == Job.Cleanup ? "Temporary file cleanup" : Presentation.ActionLabel(new DashboardAction("", ["repair", routine.Job.ToString()]))));
         }
         string when2 = next is { } n ? Loc.T("Next run {0}", Presentation.Time(n)) : Loc.T("Next run");

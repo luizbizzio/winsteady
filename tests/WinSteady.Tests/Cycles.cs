@@ -207,6 +207,49 @@ public class Cycles : IPreflight, IJournal, IExecutor
         Assert.DoesNotContain(Job.RestoreHealth, calls);
     }
 
+    // The PC is on all day and a job takes minutes. It must run every N days at the daily time, never N + 1.
+    [Theory]
+    [InlineData(1, 6, 0)]
+    [InlineData(3, 6, 0)]
+    [InlineData(7, 6, 0)]
+    [InlineData(14, 6, 0)]
+    [InlineData(30, 6, 0)]
+    [InlineData(1, 23, 58)]
+    [InlineData(3, 23, 58)]
+    [InlineData(7, 0, 0)]
+    public void IntervalKeepsTheDailyTime(int days, int hour, int minute)
+    {
+        var config = new Settings { Maintenance = new(hour, minute) };
+        var job = new Request(Job.ScanHealth);
+        var history = new History();
+        var first = new DateTimeOffset(2026, 11, 1, hour, minute, 14, TimeSpan.Zero);
+        for (int day = 0; day <= days * 4; day++)
+        {
+            // The start varies by a few seconds from day to day.
+            var at = first.AddDays(day).AddSeconds(-(day % 10));
+            bool due = Calendar.Due(history.Get(job), days, at, TimeZoneInfo.Utc, config);
+            Assert.Equal(day % days == 0, due);
+            if (due)
+                history.Record(new(job, Outcome.Completed, Health.Healthy, "") { Started = at, Ended = at.AddMinutes(4) }, TimeZoneInfo.Utc, config);
+            // The repeats later the same day find nothing to do.
+            Assert.False(Calendar.Due(history.Get(job), days, at.AddHours(2), TimeZoneInfo.Utc, config) && day % days == 0);
+        }
+    }
+
+    // The quick retries of a failed job end hours after the daily time. The extra try still comes on the day it is due.
+    [Fact]
+    public void ExhaustedJobTriesAgainAtTheDailyTime()
+    {
+        var config = Old with { RetrimDays = 3, Maintenance = new(6, 0) };
+        var job = new Request(Job.Retrim, SafetyTests.Os.Id);
+        var daily = new DateTimeOffset(2026, 11, 1, 6, 0, 10, TimeSpan.Zero);
+        var history = new History();
+        foreach (double hours in new[] { 0, 2, 4, 10 })
+            history.Record(new(job, Outcome.Failed, Health.Unknown, "") { Started = daily.AddHours(hours), Ended = daily.AddHours(hours) }, TimeZoneInfo.Utc, config);
+        Assert.False(Calendar.Due(history.Get(job), 3, daily.AddDays(2), TimeZoneInfo.Utc, config));
+        Assert.True(Calendar.Due(history.Get(job), 3, daily.AddDays(3), TimeZoneInfo.Utc, config));
+    }
+
     // A passing problem must not stop maintenance for good: after its interval the job gets one more try.
     [Fact]
     public void ExhaustedJobTriesAgainAfterItsInterval()

@@ -27,7 +27,7 @@ public static class RestoreSchedule
             return day.Year < 9999 && Calendar.Day(now, zone) >= Calendar.NextMonth(day, day.Day);
         }
         int days = policy == Weekly ? 7 : Valid(policy) && int.TryParse(policy, CultureInfo.InvariantCulture, out int n) ? n : 0;
-        return Calendar.Due(repair, days, now, zone, cfg, dailyCalendar: days == 1);
+        return Calendar.Due(repair, days, now, zone, cfg);
     }
 
     public static string? Reason(Settings cfg, History history, Inventory inventory, Result? scan,

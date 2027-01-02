@@ -60,7 +60,7 @@ public sealed class Engine(Settings cfg)
                     stamp.Retry is { } retry ? $"Retry after {retry:u}" :
                     j == Job.RestoreHealth ? $"RestoreHealth policy: {cfg.RestoreHealthPolicy}" :
                     interval == 0 ? "Periodic execution disabled" :
-                    Calendar.Due(stamp, interval, i.Captured, TimeZoneInfo.Local, cfg, dailyCalendar: interval == 1) ?
+                    Calendar.Due(stamp, interval, i.Captured, TimeZoneInfo.Local, cfg) ?
                         "Due for evaluation" : "Waiting for the configured interval";
                 string timing = $"Last attempted {stamp.Attempt?.ToString("u") ?? "unrecorded"} · Last success {stamp.Success?.ToString("u") ?? "unrecorded"}";
                 // A scan that found damage is settled once a later RestoreHealth repaired it. Showing the old finding would be wrong.
@@ -152,7 +152,7 @@ public sealed class Engine(Settings cfg)
             }
             else h.Catchups = 0;
         }
-        bool week = h.LastRecovery == null || now - h.LastRecovery >= TimeSpan.FromDays(config.WeeklyDays);
+        bool week = h.LastRecovery is not { } recovery || Calendar.DaysSince(recovery, now, TimeZoneInfo.Local, config) >= config.WeeklyDays;
         bool month = h.LastBattery == null || Calendar.Day(now, TimeZoneInfo.Local) >= Calendar.NextMonth(Calendar.Day(h.LastBattery.Value, TimeZoneInfo.Local), h.BatteryAnchor);
         var i = new Engine(config).Read(h, week || month, month);
         // Reading the logs moved their checkpoints past these events, and every job saves the history. Keep the events

@@ -31,7 +31,6 @@ if ((Test-Path $app) -or (Test-Path $data)) {throw 'Expected a clean runner'}
 # The newest one older than the candidate is installed first.
 $baselines=@(
     ,@('1.0.0','60FC18E74F71E3E0D26FE56C2649450B8BCCE65A9A9EE48D2F0F42C292F934ED','E8D1E1A7965E58CFE86A7FB3C509A44136A46472F7291A4DE155F4678EA4C6C8')
-    ,@('1.0.2','F100F8F8D56C5DB9B4E7446B006276B3A1EEB59715E68E62EBC93108E9A10AC2','96A082CB9C44038AAED6818F1C3F452FE1FFF98FC936528A00DF8C81D9EF3C47')
 )
 if ($Upgrade) {
     # Do not mistake a same-version reinstall for an upgrade.

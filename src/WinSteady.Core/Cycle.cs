@@ -8,9 +8,10 @@ public static class Calendar
     // After the quick retries run out, a job waits its usual interval and then gets one more try.
     // A passing problem (a busy disk, no internet) must not stop maintenance for good.
     // Disk risk, boot work and interrupted operations still hold it, through their own checks.
+    // The last quick retry falls hours after the daily time. Half a day of slack keeps that from costing one more day.
     public static bool Exhausted(Stamp s, Settings cfg, DateTimeOffset now) =>
         s.Failures > cfg.RetryLimit && !(s.Attempt is { } tried && s.Last is { } last && tried <= now &&
-            now - tried >= TimeSpan.FromDays(Interval(last.Action.Job, cfg)));
+            now - tried >= TimeSpan.FromDays(Interval(last.Action.Job, cfg) - 0.5));
     // A job with its schedule turned off still runs as a follow-up or after new evidence: those wait a week.
     static int Interval(Job j, Settings c) => Days(j, c) is > 0 and var days ? days : 7;
     static int Days(Job j, Settings c) => j switch
@@ -33,23 +34,27 @@ public static class Calendar
     // at 01:00 belongs to the day that began at yesterday's 03:00, so it does not start a second full run.
     public static DateOnly MaintenanceDay(DateTimeOffset t, TimeZoneInfo z, TimeOnly start) =>
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(t, z).DateTime - start.ToTimeSpan());
+    // Intervals count maintenance days, not hours. A job ends minutes after the daily time, so counting hours from its end
+    // would leave it a few minutes short at the same time of the day it is due, and it would wait for the next one.
+    public static int DaysSince(DateTimeOffset since, DateTimeOffset now, TimeZoneInfo z, Settings c) =>
+        MaintenanceDay(now, z, c.Maintenance).DayNumber - MaintenanceDay(since, z, c.Maintenance).DayNumber;
     public static DateOnly NextMonth(DateOnly previous, int anchor)
     {
         var next = previous.AddMonths(1);
         return new DateOnly(next.Year, next.Month, Math.Min(anchor, DateTime.DaysInMonth(next.Year, next.Month)));
     }
     public static bool Due(Stamp s, bool weekly, DateTimeOffset now, TimeZoneInfo zone, Settings c)
-        => Due(s, weekly ? c.WeeklyDays : 1, now, zone, c, dailyCalendar: !weekly);
+        => Due(s, weekly ? c.WeeklyDays : 1, now, zone, c);
 
-    public static bool Due(Stamp s, int days, DateTimeOffset now, TimeZoneInfo zone, Settings c, bool dailyCalendar = false)
+    public static bool Due(Stamp s, int days, DateTimeOffset now, TimeZoneInfo zone, Settings c)
     {
         if (days == 0 || AutomaticHold(s, c, now)) return false;
         if (s.Last is { Status: Outcome.Inconclusive, Ended: { } observed })
-            return observed <= now && (dailyCalendar ? Day(observed, zone) < Day(now, zone) : now - observed >= TimeSpan.FromDays(days));
+            return observed <= now && DaysSince(observed, now, zone, c) >= days;
         // A failed early repair remains due once its backoff expires, even when
         // an older successful repair is still inside the seven-day interval.
         if (s.Retry.HasValue || s.Success == null) return true;
-        return dailyCalendar ? s.Day < Day(now, zone) : now - s.Success.Value >= TimeSpan.FromDays(days);
+        return DaysSince(s.Success.Value, now, zone, c) >= days;
     }
 }
 public sealed class Cycle(Settings cfg, History state, TimeProvider clock, IPreflight probe, IExecutor executor, IJournal journal)
@@ -62,7 +67,7 @@ public sealed class Cycle(Settings cfg, History state, TimeProvider clock, IPref
         DateTimeOffset Now() => clock.GetUtcNow();
         bool Due(Job j, int days, string id = "machine") => force
             ? days != 0 && !Calendar.AutomaticHold(state.Get(new(j, id)), cfg, Now())
-            : Calendar.Due(state.Get(new(j, id)), days, Now(), clock.LocalTimeZone, cfg, dailyCalendar: days == 1);
+            : Calendar.Due(state.Get(new(j, id)), days, Now(), clock.LocalTimeZone, cfg);
         Result Do(Request r, string? reason = null)
         {
             var start = Now();
